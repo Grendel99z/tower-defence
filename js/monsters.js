@@ -492,15 +492,252 @@ function drawReaper(K) {
   c.restore();
 }
 
+// ── Bosses ────────────────────────────────────────────────────────────────────
+function hslHex(h, s, l) {
+  h = ((h % 360) + 360) % 360; s /= 100; l /= 100;
+  const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+  const f = n => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))));
+  return '#' + [f(0), f(8), f(4)].map(v => v.toString(16).padStart(2, '0')).join('');
+}
+
+// Rotating ring of element orbs: every boss carries all six elements
+function drawBossAura(ctx, e) {
+  const x = e.x, y = e.y, s = e.size, t = performance.now() / 800;
+  const cols = ['#e05020', '#3080c8', '#f0d858', '#886040', '#6030a8', '#30a840'];
+  const icons = ['\u{1F525}', '\u{1F4A7}', '✨', '\u{1FAA8}', '\u{1F311}', '\u{1F33F}'];
+  ctx.save();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + t;
+    const rx = x + Math.cos(a) * s * 1.55, ry = y - s * 0.2 + Math.sin(a) * s * 1.2;
+    const orb = ctx.createRadialGradient(rx, ry, 0, rx, ry, s * 0.32);
+    orb.addColorStop(0, cols[i] + 'ee'); orb.addColorStop(1, cols[i] + '00');
+    ctx.fillStyle = orb; ctx.beginPath(); ctx.arc(rx, ry, s * 0.32, 0, Math.PI * 2); ctx.fill();
+    ctx.font = `${s * 0.34}px serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(icons[i], rx, ry);
+  }
+  ctx.strokeStyle = `hsl(${(t * 60) % 360},100%,65%)`; ctx.lineWidth = 1.5; ctx.globalAlpha = 0.3;
+  ctx.beginPath(); ctx.ellipse(x, y - s * 0.2, s * 1.55, s * 1.2, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+}
+
+// ── Dragon (wave 5) ──
+function drawDragon(K) {
+  const { ctx: c, ph, now, T, s, e } = K;
+  const scale = T('#b83424'), scaleD = T('#7a1c14'), belly = T('#e2a65a'), mem = T('#8a2222');
+  const bob = Math.abs(Math.sin(ph)) * 0.04, fl = Math.sin(now * 3.2);
+  const wing = (dx, dy, k, alpha) => {
+    c.save(); c.globalAlpha = alpha;
+    const tip = [[0.15 + dx, -0.5 + dy], [-0.1 + dx, -1.25 * k + dy - fl * 0.55], [-0.7 + dx, -1.65 * k + dy - fl * 0.8],
+      [-1.05 + dx, -1.15 * k + dy - fl * 0.55], [-0.85 + dx, -0.95 + dy - fl * 0.3], [-0.65 + dx, -0.78 + dy - fl * 0.2],
+      [-0.5 + dx, -0.62 + dy], [-0.2 + dx, -0.5 + dy]];
+    mPoly(K, tip, mem, { sharp: true });
+    [[-0.7, -1.65], [-1.05, -1.15], [-0.85, -0.95]].forEach(([tx, ty]) =>
+      mLine(K, [[0.0 + dx, -0.6 + dy], [tx * 1 + dx, ty * (ty < -1 ? k : 1) + dy - fl * (tx < -0.9 ? 0.55 : 0.8)]], T('#5a1212'), 2));
+    c.restore();
+  };
+  // far wing + far legs
+  wing(0.22, -0.08, 0.85, 0.75);
+  // tail
+  const ts = Math.sin(now * 2 + e.id) * 0.14;
+  mLimb(K, [[-0.55, 0.0], [-1.1, 0.2 + ts * 0.5], [-1.65, 0.1 + ts], [-2.1, 0.35 + ts * 1.3]], 0.28, scale);
+  mPoly(K, [[-2.1, 0.35 + ts * 1.3], [-2.4, 0.18 + ts * 1.4], [-2.28, 0.4 + ts * 1.4], [-2.4, 0.6 + ts * 1.4]], scaleD, { sharp: true });
+  const leg = (hx, k, far) => {
+    const a = ph + k * Math.PI, fx = hx + Math.sin(a) * 0.22, fy = 0.95 - Math.max(0, Math.cos(a)) * 0.14;
+    const col = far ? mixHex(scale, '#000000', 0.3) : scale;
+    mLimb(K, [[hx, 0.2], [(hx + fx) / 2 + 0.1, 0.55], [fx, fy]], 0.26, col);
+    [-0.06, 0.02, 0.1].forEach(d => mLine(K, [[fx + d, fy], [fx + d + 0.1, fy + 0.04]], '#e8e0c8', 1.6));
+  };
+  leg(-0.45, 1, true); leg(0.4, 0, true);
+  c.save(); c.translate(0, -bob * s);
+  // body
+  mPoly(K, [[-0.75, -0.15], [-0.45, -0.58], [0.2, -0.64], [0.7, -0.42], [0.74, 0.1], [0.4, 0.5], [-0.2, 0.55], [-0.65, 0.32]], scale);
+  mPoly(K, [[-0.6, 0.3], [-0.2, 0.52], [0.4, 0.46], [0.66, 0.12], [0.4, 0.22], [-0.1, 0.32]], belly);
+  for (let i = 0; i < 6; i++) mPoly(K, [[-0.6 + i * 0.2, -0.45 - Math.abs(i - 2.5) * -0.02 - 0.12], [-0.5 + i * 0.2, -0.78], [-0.4 + i * 0.2, -0.5 - 0.1]], scaleD, { sharp: true, flat: true });
+  [[-0.3, -0.1], [0.05, -0.2], [0.35, -0.05], [-0.05, 0.1]].forEach(([x, y]) => mBlob(K, x, y, 0.1, 0.07, mixHex(scale, '#ffffff', 0.12)));
+  c.restore();
+  leg(-0.45, 0, false); leg(0.4, 1, false);
+  c.save(); c.translate(0, -bob * s);
+  // neck + head
+  mLimb(K, [[0.5, -0.4], [0.82, -0.75], [0.95, -1.0]], 0.4, scale);
+  const hy = -1.05, jaw = 0.1 + 0.07 * Math.sin(now * 2.2 + e.id);
+  [[0.85, 0.55, -0.4], [0.7, 0.42, -0.25]].forEach(([hx, ex, ey], i) =>
+    mPoly(K, [[hx, hy - 0.12], [hx - 0.35, hy - 0.5 - i * 0.12], [hx - 0.3, hy - 0.2 + i * 0.1]], '#e0d8c0', { sharp: false }));
+  mPoly(K, [[0.8, hy - 0.2], [1.15, hy - 0.22], [1.6, hy - 0.08], [1.64, hy + 0.06], [1.2, hy + 0.08], [0.82, hy + 0.12]], scale);
+  mPoly(K, [[0.85, hy + 0.1], [1.2, hy + 0.1 + jaw * 0.4], [1.58, hy + 0.1 + jaw], [1.2, hy + 0.3 + jaw], [0.9, hy + 0.3]], scaleD);
+  [1.2, 1.32, 1.44, 1.54].forEach(x => mPoly(K, [[x, hy + 0.08], [x + 0.03, hy + 0.2], [x - 0.03, hy + 0.08]], '#f4eed8', { sharp: true, flat: true }));
+  mEye(K, 1.0, hy - 0.1, 0.07, '255,170,40');
+  mLine(K, [[0.95, hy - 0.2], [1.1, hy - 0.14]], '#2a0808', 2);
+  const f2 = 0.6 + 0.4 * Math.sin(now * 9);
+  mGlow(K, 1.7, hy + 0.1, 0.45, 'rgba(255,130,30,A)', 0.55 * f2);
+  c.restore();
+  wing(0, 0, 1, 0.92);
+}
+
+// ── Lich King (wave 10) ──
+function drawLichKing(K) {
+  const { ctx: c, now, T, s, e } = K;
+  const robe = T('#35186a'), gold = T('#d0b058'), bone = T('#dcd8c2');
+  const hover = Math.sin(now * 1.8 + e.id * 3) * 0.08 - 0.1;
+  // rune circle on the ground
+  c.save(); c.globalCompositeOperation = 'lighter';
+  c.strokeStyle = 'rgba(110,255,150,0.55)'; c.lineWidth = 1.6;
+  c.beginPath(); c.ellipse(e.x, K.Y(0.98), s * 0.95, s * 0.26, 0, 0, Math.PI * 2); c.stroke();
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * Math.PI * 2 + now * 0.8;
+    c.fillStyle = 'rgba(140,255,170,0.85)';
+    c.beginPath(); c.arc(e.x + Math.cos(a) * s * 0.95, K.Y(0.98) + Math.sin(a) * s * 0.26, 2, 0, 7); c.fill();
+  }
+  c.restore();
+  mGlow(K, 0, 0.1, 1.5, 'rgba(70,255,140,A)', 0.2);
+  c.save(); c.translate(0, hover * s);
+  const wv = i => Math.sin(now * 2.6 + i * 1.3 + e.id) * 0.08;
+  mPoly(K, [[-0.15, -0.8], [-0.7 - wv(1), -0.3], [-0.95 - wv(2), 0.5], [-0.8, 1.05 + wv(3)], [-0.5, 0.9], [-0.2, 1.1], [-0.1, 0.5]], T('#1c0c3a'));   // cape
+  const hem = []; for (let i = 0; i <= 6; i++) hem.push([0.7 - i * 0.233, 1.0 + (i % 2 ? 0.17 : 0) + wv(i)]);
+  mPoly(K, [[0, -0.85], [0.55, -0.6], [0.72, 0.2], ...hem, [-0.72, 0.2], [-0.55, -0.6]], robe);
+  mPoly(K, [[-0.12, -0.7], [0.12, -0.7], [0.18, 0.6], [-0.18, 0.6]], '#0a0616', { flat: true });
+  [-0.5, -0.36, -0.22, -0.08].forEach((y, i) => mLine(K, [[-0.1 + i * 0.01, y], [0.1 - i * 0.01, y]], 'rgba(130,255,170,0.9)', 1.6));
+  mLine(K, [[-0.12, -0.7], [-0.18, 0.7]], gold, 2); mLine(K, [[0.12, -0.7], [0.18, 0.7]], gold, 2);
+  mLine(K, [[-0.72, 0.85], [0.72, 0.85]], gold, 1.6, 0.8);
+  // spiked bone pauldrons
+  [-1, 1].forEach(sd => {
+    mBlob(K, sd * 0.5, -0.62, 0.22, 0.14, bone);
+    mPoly(K, [[sd * 0.4, -0.7], [sd * 0.52, -1.05], [sd * 0.6, -0.68]], bone, { sharp: true, flat: true });
+  });
+  // far hand with magic, near hand with staff
+  mLimb(K, [[-0.45, -0.55], [-0.78, -0.35], [-0.85, -0.05]], 0.16, mixHex(robe, '#000000', 0.2));
+  const sp = now * 3;
+  for (let i = 0; i < 4; i++) mGlow(K, -0.85 + Math.cos(sp + i * 1.57) * 0.18, -0.05 + Math.sin(sp + i * 1.57) * 0.18, 0.25, 'rgba(120,255,160,A)', 0.8);
+  mLimb(K, [[0.45, -0.55], [0.78, -0.35], [0.88, -0.2]], 0.18, robe);
+  mBlob(K, 0.9, -0.2, 0.09, 0.08, bone);
+  mLine(K, [[0.92, 1.0], [0.92, -1.35]], '#2a2230', 4);
+  mLine(K, mCurve([0.92, -1.3], [0.55, -1.5], [0.6, -1.75], 6), '#2a2230', 3);
+  mLine(K, mCurve([0.92, -1.3], [1.3, -1.5], [1.24, -1.75], 6), '#2a2230', 3);
+  const fp = 0.7 + 0.3 * Math.sin(now * 7 + e.id);
+  mGlow(K, 0.92, -1.62, 0.7, 'rgba(100,255,150,A)', 0.8 * fp);
+  mBlob(K, 0.92, -1.58, 0.14, 0.15, bone);
+  mBlob(K, 0.88, -1.6, 0.03, 0.04, '#06120a'); mBlob(K, 0.97, -1.6, 0.03, 0.04, '#06120a');
+  // skull face with iron crown
+  const hy = -0.98;
+  mPoly(K, [[0, hy - 0.36], [0.34, hy - 0.2], [0.4, hy + 0.2], [0, hy + 0.34], [-0.4, hy + 0.2], [-0.34, hy - 0.2]], T('#1c0c3a'));
+  mBlob(K, 0.02, hy + 0.02, 0.24, 0.28, bone);
+  mBlob(K, -0.08, hy - 0.02, 0.07, 0.09, '#06120a'); mBlob(K, 0.12, hy - 0.02, 0.07, 0.09, '#06120a');
+  mEye(K, -0.08, hy - 0.02, 0.06, '110,255,160'); mEye(K, 0.12, hy - 0.02, 0.06, '110,255,160');
+  mPoly(K, [[0.02, hy + 0.06], [-0.02, hy + 0.14], [0.07, hy + 0.14]], '#06120a', { sharp: true, flat: true });
+  [0, 1, 2, 3, 4].forEach(i => mLine(K, [[-0.08 + i * 0.05, hy + 0.17], [-0.08 + i * 0.05, hy + 0.24]], '#4a4638', 0.9));
+  mPoly(K, [[-0.3, hy - 0.2], [-0.3, hy - 0.62], [-0.16, hy - 0.4], [-0.06, hy - 0.72], [0.06, hy - 0.4], [0.18, hy - 0.72], [0.28, hy - 0.4], [0.34, hy - 0.62], [0.34, hy - 0.2]], gold, { sharp: true });
+  mGlow(K, 0.02, hy - 0.36, 0.3, 'rgba(255,60,90,A)', 0.8); mBlob(K, 0.02, hy - 0.34, 0.05, 0.05, '#ff5070');
+  c.restore();
+}
+
+// ── Titan (wave 15) ──
+function drawTitan(K) {
+  const { ctx: c, ph, now, T, s, e } = K;
+  const arm = T('#2a7c6a'), armD = T('#16463c'), rock = T('#7a8088'), gem = '110,255,230';
+  const bob = Math.abs(Math.sin(ph)) * 0.05, pu = 0.6 + 0.4 * Math.sin(now * 2.4 + e.id);
+  mLegs(K, { hx: 0.3, hipY: 0.3, stride: 0.2, lift: 0.08, w: 0.44, col: arm, boot: T('#10302a') });
+  c.save(); c.translate(0, -bob * s);
+  mLimb(K, [[-0.45, -0.55], [-0.85, -0.1], [-0.8 + Math.sin(ph + 3) * 0.1, 0.4]], 0.4, armD);
+  mBlob(K, -0.8 + Math.sin(ph + 3) * 0.1, 0.5, 0.22, 0.2, rock);
+  mPoly(K, [[-0.62, -0.78], [0.0, -0.86], [0.62, -0.78], [0.78, -0.1], [0.5, 0.45], [-0.5, 0.45], [-0.78, -0.1]], arm, { sharp: true });
+  mPoly(K, [[-0.4, -0.5], [0.0, -0.58], [0.4, -0.5], [0.3, 0.1], [-0.3, 0.1]], armD, { sharp: true });
+  [-0.05, 0.15, 0.3].forEach(y => mLine(K, [[-0.4, y], [0.4, y]], '#0e2a24', 1.6));
+  mGlow(K, 0.0, -0.22, 0.6, `rgba(${gem},A)`, 0.7 * pu);
+  mBlob(K, 0.0, -0.22, 0.14, 0.14, '#b8fff0');
+  mPoly(K, [[-0.5, 0.4], [0.5, 0.4], [0.42, 0.7], [0, 0.62], [-0.42, 0.7]], T('#8a6a30'), { sharp: true });
+  // mossy boulder pauldrons
+  mBlob(K, -0.64, -0.82, 0.34, 0.26, rock); mBlob(K, 0.6, -0.82, 0.34, 0.26, rock);
+  mBlob(K, -0.74, -0.96, 0.12, 0.07, '#4a8a3a'); mBlob(K, 0.5, -1.02, 0.1, 0.06, '#4a8a3a');
+  // maul over the shoulder
+  const sw = Math.sin(ph) * 0.05;
+  mLimb(K, [[0.5, -0.55], [0.9, -0.25], [1.0, 0.0]], 0.4, arm);
+  mBlob(K, 1.02, 0.08, 0.2, 0.18, armD);
+  mLimb(K, [[0.9, 0.5], [1.1, -0.5 + sw], [1.3, -1.35 + sw]], 0.16, '#5a4028');
+  mPoly(K, [[0.98, -1.4 + sw], [1.7, -1.62 + sw], [1.78, -1.0 + sw], [1.1, -0.82 + sw]], rock, { sharp: true });
+  mLine(K, [[1.15, -1.3 + sw], [1.6, -1.45 + sw]], `rgba(${gem},${0.5 + 0.4 * pu})`, 2);
+  mLine(K, [[1.2, -1.1 + sw], [1.65, -1.2 + sw]], `rgba(${gem},${0.5 + 0.4 * pu})`, 2);
+  // crested helm
+  const hy = -1.2;
+  mPoly(K, [[-0.05, hy - 0.3], [0.1, hy - 0.8], [0.3, hy - 0.3]], '#c8a850', { sharp: false });
+  mPoly(K, [[-0.34, hy - 0.2], [0.34, hy - 0.2], [0.38, hy + 0.25], [-0.38, hy + 0.25]], arm, { sharp: true });
+  mPoly(K, [[-0.3, hy - 0.04], [0.32, hy - 0.04], [0.28, hy + 0.12], [-0.26, hy + 0.12]], '#05100d', { sharp: true, flat: true });
+  mEye(K, -0.1, hy + 0.04, 0.07, gem); mEye(K, 0.14, hy + 0.04, 0.07, gem);
+  mLine(K, [[0.02, hy - 0.2], [0.02, hy + 0.25]], armD, 2);
+  c.restore();
+}
+
+// ── Chaos Lord (wave 20) ──
+function drawChaosLord(K) {
+  const { ctx: c, ph, now, T, s, e } = K;
+  const H = off => hslHex(now * 60 + off, 100, 62);
+  const flesh = T('#8c1858'), fleshD = T('#4a0c30');
+  const bob = Math.abs(Math.sin(ph)) * 0.05;
+  mGlow(K, 0, -0.2, 1.8, 'rgba(200,60,200,A)', 0.22);
+  // wings of dark energy
+  const fl = Math.sin(now * 2.6);
+  [[0, 1], [0.25, 0.8]].forEach(([dx, k], i) => {
+    c.save(); c.globalAlpha = i ? 0.7 : 0.95;
+    const w = [[0.1 + dx, -0.6], [-0.3 + dx, -1.4 * k - fl * 0.4], [-1.0 + dx, -1.9 * k - fl * 0.6], [-1.35 + dx, -1.2 * k - fl * 0.4], [-1.0 + dx, -0.9], [-0.7 + dx, -0.4], [-0.2 + dx, -0.3]];
+    mPoly(K, w, '#1c0a30', { sharp: true });
+    c.restore();
+    c.save(); c.globalCompositeOperation = 'lighter';
+    for (let j = 0; j < w.length - 1; j++) mLine(K, [w[j], w[j + 1]], H(j * 50), 1.8, 0.8);
+    c.restore();
+  });
+  // writhing chaos tendrils
+  for (let i = 0; i < 4; i++) {
+    const sw = Math.sin(now * 3 + i * 1.7) * 0.25;
+    c.save(); c.globalCompositeOperation = 'lighter';
+    mLine(K, mCurve([-0.2, 0.3], [-0.8 - i * 0.12, 0.5 + sw], [-1.1 - i * 0.15, 0.1 + sw * 1.5 + i * 0.15], 8), H(i * 90), 2.4, 0.75);
+    c.restore();
+  }
+  mLegs(K, { hx: 0.22, hipY: 0.3, stride: 0.26, lift: 0.14, w: 0.34, col: fleshD, boot: T('#14040e') });
+  c.save(); c.translate(0, -bob * s);
+  mLimb(K, [[-0.4, -0.5], [-0.8, -0.2], [-0.82 + Math.sin(ph + 3) * 0.1, 0.25]], 0.3, mixHex(flesh, '#000000', 0.25));
+  [-0.06, 0.02, 0.1].forEach(d => mPoly(K, [[-0.82 + d, 0.3], [-0.8 + d, 0.52], [-0.74 + d, 0.3]], '#e8dcc8', { sharp: true, flat: true }));
+  mPoly(K, [[-0.55, -0.7], [0.0, -0.78], [0.55, -0.7], [0.62, -0.1], [0.4, 0.4], [-0.4, 0.4], [-0.62, -0.1]], flesh);
+  [-0.1, 0.1, 0.28].forEach(y => mLine(K, [[-0.18, y], [0.18, y]], fleshD, 1.6));
+  // rotating chaos sigil
+  c.save(); c.globalCompositeOperation = 'lighter';
+  const sx = K.X(0), sy = K.Y(-0.2), sr = s * 0.34, sa = now * 0.8;
+  c.strokeStyle = H(0); c.lineWidth = 1.6; c.globalAlpha = 0.9;
+  c.beginPath(); c.arc(sx, sy, sr, 0, Math.PI * 2); c.stroke();
+  c.beginPath(); for (let i = 0; i <= 6; i++) { const a = sa + i * 2 * Math.PI * 2 / 6; i ? c.lineTo(sx + Math.cos(a) * sr, sy + Math.sin(a) * sr) : c.moveTo(sx + Math.cos(a) * sr, sy + Math.sin(a) * sr); } c.stroke();
+  c.restore();
+  mPoly(K, [[-0.4, 0.36], [0.4, 0.36], [0.34, 0.72], [0, 0.6], [-0.34, 0.72]], T('#1a0618'), { sharp: true });
+  // horned pauldrons
+  [-1, 1].forEach(sd => {
+    mBlob(K, sd * 0.56, -0.7, 0.26, 0.18, fleshD);
+    mPoly(K, [[sd * 0.46, -0.78], [sd * 0.62, -1.2], [sd * 0.72, -0.74]], '#e0d4bc', { sharp: false });
+  });
+  // near arm holding a swirling chaos orb
+  mLimb(K, [[0.45, -0.55], [0.82, -0.4], [0.98, -0.65]], 0.3, flesh);
+  [-0.06, 0.02, 0.1].forEach(d => mPoly(K, [[0.98 + d, -0.72], [1.05 + d, -0.92], [1.0 + d, -0.7]], '#e8dcc8', { sharp: true, flat: true }));
+  for (let i = 0; i < 6; i++) { const a = now * 3 + i * 1.05; mGlow(K, 1.02 + Math.cos(a) * 0.22, -1.15 + Math.sin(a) * 0.22, 0.4, `rgba(${[255, 120, 40][i % 3]},${[80, 220, 255][(i + 1) % 3]},${[255, 120, 90][(i + 2) % 3]},A)`, 0.8); }
+  mGlow(K, 1.02, -1.15, 0.5, 'rgba(255,255,255,A)', 0.55);
+  // skull head with six horns and three eyes
+  const hy = -1.1;
+  [[-0.25, -0.9, -0.35], [0.0, -1.0, -0.15], [0.25, -0.9, 0.05]].forEach(([hx, hh, dx]) => {
+    mPoly(K, [[hx - 0.06, hy - 0.22], [hx + dx * 0.5, hy - 0.22 + hh * 0.4], [hx + 0.06, hy - 0.22]], '#d8ccb4', { sharp: false });
+  });
+  [-1, 1].forEach(sd => mPoly(K, [[sd * 0.28, hy - 0.05], [sd * 0.62, hy - 0.5], [sd * 0.5, hy - 0.62], [sd * 0.22, hy - 0.2]], '#d8ccb4'));
+  mBlob(K, 0, hy, 0.32, 0.36, '#2a0a28');
+  mPoly(K, [[-0.2, hy + 0.1], [0.2, hy + 0.1], [0.16, hy + 0.34], [-0.16, hy + 0.34]], '#1a0618', { sharp: true });
+  [-0.2, -0.02, 0.16].forEach((ex, i) => mEye(K, ex + 0.04, hy - 0.04 + (i === 1 ? 0.1 : 0), 0.06, [[255, 80, 80], [255, 220, 60], [100, 200, 255]][i].join(',')));
+  [0, 1, 2, 3, 4].forEach(i => mPoly(K, [[-0.15 + i * 0.075, hy + 0.2], [-0.12 + i * 0.075, hy + 0.32], [-0.18 + i * 0.075, hy + 0.2]], '#f4eed8', { sharp: true, flat: true }));
+  c.restore();
+}
+
 const MONSTER_DRAWERS = {
   zombie: drawZombie, delf: drawDarkElf, ogre: drawOgre, dknight: drawDeathKnight, wraith: drawWraith,
   skeleton: drawSkeleton, orc: drawOrc, witch: drawWitch, troll: drawTroll, giant: drawGiant, reaper: drawReaper,
+  boss_dragon: drawDragon, boss_lich: drawLichKing, boss_titan: drawTitan, boss_chaos: drawChaosLord,
 };
 
-// Entry point called by drawEnemies(); bosses fall through to the original drawings.
+// Entry point called by drawEnemies().
 function drawMonster(ctx, e) {
   const fn = MONSTER_DRAWERS[e.shape];
-  if (!fn) return drawBossMonster(ctx, e);
+  if (!fn) return;
+  if (e.isBoss) drawBossAura(ctx, e);
   const tint = e.burn ? '#ff6a20' : e.slow ? '#4aa0ff' : null;
   const K = {
     ctx, e, s: e.size, f: e.face || 1, ph: e.walk || 0, now: performance.now() / 1000,

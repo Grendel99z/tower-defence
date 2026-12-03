@@ -1095,6 +1095,10 @@ function drawTowers() {
       t.aim += diff * 0.15;
     }
     t.recoil *= 0.88;
+    if (t.lastLvl === undefined) t.lastLvl = lvl;
+    if (t.lastLvl !== lvl) { t.lastLvl = lvl; t.levelFx = 1; }
+    t.levelFx = (t.levelFx || 0) * 0.95;
+    const gold = '#e0b848';
 
     const base = def.color;
     const bob = Math.sin(now * 2.2 + t.phase) * S * 0.025;
@@ -1104,6 +1108,16 @@ function drawTowers() {
     // Ground shadow
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     ctx.beginPath(); ctx.ellipse(p.x + S * 0.04, baseCy + baseH * 0.9, baseW * 0.58, baseD * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Level 3 towers radiate energy onto the ground
+    if (lvl >= 3) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const gg = ctx.createRadialGradient(p.x, baseCy, 0, p.x, baseCy, S * 0.95);
+      gg.addColorStop(0, shadeColor(base, 0.2)); gg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.22 + 0.1 * Math.sin(now * 2 + t.phase);
+      ctx.fillStyle = gg; ctx.beginPath(); ctx.ellipse(p.x, baseCy + baseH * 0.5, S * 0.95, S * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
 
     // Selection glow
     if (isSelected) {
@@ -1122,61 +1136,209 @@ function drawTowers() {
     // coloured trim on front edge
     ctx.fillStyle = shadeColor(base, -0.35);
     ctx.fillRect(p.x - baseW / 2 + 2, baseCy + baseD / 2 - 1, baseW - 4, 3);
+    if (lvl >= 3) {
+      ctx.fillStyle = gold; ctx.fillRect(p.x - baseW / 2 + 2, baseCy + baseD / 2 + 2, baseW - 4, 2);
+      [-1, 1].forEach(sd => {
+        const cx2 = p.x + sd * baseW * 0.42, cy2 = baseCy + baseD * 0.18;
+        ctx.fillStyle = '#3a4652';
+        ctx.beginPath(); ctx.moveTo(cx2 - S * 0.05, cy2); ctx.lineTo(cx2 - S * 0.03, cy2 - S * 0.22); ctx.lineTo(cx2 + S * 0.03, cy2 - S * 0.22); ctx.lineTo(cx2 + S * 0.05, cy2); ctx.closePath(); ctx.fill();
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const pg = ctx.createRadialGradient(cx2, cy2 - S * 0.25, 0, cx2, cy2 - S * 0.25, S * 0.14);
+        pg.addColorStop(0, shadeColor(base, 0.6)); pg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 0.6 + 0.3 * Math.sin(now * 3 + sd); ctx.fillStyle = pg;
+        ctx.beginPath(); ctx.arc(cx2, cy2 - S * 0.25, S * 0.14, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      });
+    }
 
-    // Pillar (shaded like a cylinder)
-    const ph = S * (0.3 + (lvl - 1) * 0.07);
-    const wB = S * 0.34, wT = S * 0.26;
-    const topY = baseCy - ph;
+    // Raised plinth: higher levels stand on a taller, ornate step
+    const stepH = S * [0, 0.05, 0.09][Math.min(lvl, 3) - 1];
+    const pBase = baseCy - stepH;
+    if (lvl >= 2) {
+      const sw2 = baseW * 0.62, sd2 = baseD * 0.62;
+      ctx.fillStyle = '#2a343e';
+      ctx.beginPath(); ctx.roundRect(p.x - sw2 / 2, baseCy - stepH, sw2, stepH + sd2 / 2, [0, 0, 5, 5]); ctx.fill();
+      ctx.fillStyle = shadeColor(base, -0.25);
+      ctx.beginPath(); ctx.roundRect(p.x - sw2 / 2, baseCy - stepH - sd2 / 2, sw2, sd2, 5); ctx.fill();
+      ctx.strokeStyle = lvl >= 3 ? gold : shadeColor(base, 0.3); ctx.lineWidth = 1.2; ctx.stroke();
+    }
+
+    // Pillar (shaded like a cylinder) — wider and taller with level
+    const ph = S * (0.3 + (lvl - 1) * 0.08);
+    const wB = S * (0.34 + (lvl - 1) * 0.03), wT = S * (0.26 + (lvl - 1) * 0.02);
+    const topY = pBase - ph;
+    // side blades (level 2+)
+    if (lvl >= 2) {
+      [-1, 1].forEach(sd => {
+        const fx = p.x + sd * wB * 0.5, fl = S * (lvl >= 3 ? 0.2 : 0.14), fh = ph * (lvl >= 3 ? 0.9 : 0.62);
+        ctx.fillStyle = sd < 0 ? shadeColor(base, 0.25) : shadeColor(base, -0.45);
+        ctx.strokeStyle = lvl >= 3 ? gold : shadeColor(base, 0.5); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(fx, pBase); ctx.lineTo(fx + sd * fl, pBase - fh * 0.5);
+        ctx.lineTo(fx + sd * fl * 0.25, pBase - fh); ctx.lineTo(fx, pBase - fh * 0.45); ctx.closePath(); ctx.fill(); ctx.stroke();
+      });
+    }
     g = ctx.createLinearGradient(p.x - wB / 2, 0, p.x + wB / 2, 0);
     g.addColorStop(0, shadeColor(base, 0.35)); g.addColorStop(0.5, shadeColor(base, -0.1)); g.addColorStop(1, shadeColor(base, -0.55));
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.moveTo(p.x - wB / 2, baseCy); ctx.lineTo(p.x - wT / 2, topY);
-    ctx.lineTo(p.x + wT / 2, topY); ctx.lineTo(p.x + wB / 2, baseCy);
-    ctx.ellipse(p.x, baseCy, wB / 2, S * 0.06, 0, 0, Math.PI);
+    ctx.moveTo(p.x - wB / 2, pBase); ctx.lineTo(p.x - wT / 2, topY);
+    ctx.lineTo(p.x + wT / 2, topY); ctx.lineTo(p.x + wB / 2, pBase);
+    ctx.ellipse(p.x, pBase, wB / 2, S * 0.06, 0, 0, Math.PI);
     ctx.closePath(); ctx.fill();
+    // glowing rune stripe (level 2+)
+    if (lvl >= 2) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = shadeColor(base, 0.65); ctx.lineWidth = lvl >= 3 ? 2.2 : 1.5;
+      ctx.globalAlpha = 0.4 + 0.3 * Math.sin(now * 3 + t.phase);
+      ctx.beginPath(); ctx.moveTo(p.x, pBase); ctx.lineTo(p.x, topY); ctx.stroke(); ctx.restore();
+    }
+    // gold collars (level 3)
+    if (lvl >= 3) {
+      [0.3, 0.68].forEach(k => {
+        const yy = pBase - ph * k, ww = wB + (wT - wB) * k;
+        ctx.fillStyle = gold; ctx.beginPath(); ctx.ellipse(p.x, yy, ww / 2 + 1.5, S * 0.035, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1; ctx.stroke();
+      });
+    }
     // top cap
-    ctx.fillStyle = shadeColor(base, 0.5);
+    ctx.fillStyle = lvl >= 3 ? gold : shadeColor(base, 0.5);
     ctx.beginPath(); ctx.ellipse(p.x, topY, wT / 2, S * 0.05, 0, 0, Math.PI * 2); ctx.fill();
 
     // Floating orb: bobs, kicks back from firing direction
     const kick = t.recoil * S * 0.1;
     const ox = p.x - Math.cos(t.aim) * kick;
     const oy = topY - S * 0.17 + bob - Math.sin(t.aim) * kick * 0.6;
-    const r = S * (0.14 + (lvl - 1) * 0.015) * (1 + t.recoil * 0.2);
+    const r = S * (0.14 + (lvl - 1) * 0.026) * (1 + t.recoil * 0.2);
     const pulse = 0.55 + 0.25 * Math.sin(now * 3 + t.phase);
 
-    // Back half of orbit ring
-    const ringA = now * 1.6 + t.phase;
-    const ringPass = (back) => {
-      ctx.strokeStyle = shadeColor(base, 0.4);
-      ctx.globalAlpha = back ? 0.35 : 0.9; ctx.lineWidth = 1.5;
+    // Orbit rings: more rings (and sparks) at higher levels
+    const rings = [{ rx: 1.7, ry: 0.55, tilt: 0, sp: 1.6 }];
+    if (lvl >= 2) rings.push({ rx: 1.5, ry: 0.5, tilt: 1.05, sp: -2.1 });
+    if (lvl >= 3) rings.push({ rx: 1.95, ry: 0.5, tilt: -1.05, sp: 2.6 });
+    const ringPass = back => rings.forEach(rg => {
+      ctx.strokeStyle = lvl >= 3 ? '#ffe9a0' : shadeColor(base, 0.4);
+      ctx.globalAlpha = back ? 0.3 : 0.9; ctx.lineWidth = lvl >= 3 ? 1.8 : 1.5;
       ctx.beginPath();
-      ctx.ellipse(ox, oy, r * 1.7, r * 0.55, 0, back ? Math.PI : 0, back ? Math.PI * 2 : Math.PI);
+      ctx.ellipse(ox, oy, r * rg.rx, r * rg.ry, rg.tilt, back ? Math.PI : 0, back ? Math.PI * 2 : Math.PI);
       ctx.stroke(); ctx.globalAlpha = 1;
-    };
+    });
     ringPass(true);
 
-    // Glow + orb sphere
-    g = ctx.createRadialGradient(ox, oy, r * 0.3, ox, oy, r * 2.4);
+    // Glow + orb sphere (glow grows with level, flares on level-up)
+    const glowR = r * (2.4 + (lvl - 1) * 0.6);
+    g = ctx.createRadialGradient(ox, oy, r * 0.3, ox, oy, glowR);
     g.addColorStop(0, shadeColor(base, 0.2)); g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.globalAlpha = pulse * 0.55 + t.recoil * 0.4;
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ox, oy, r * 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = Math.min(1, pulse * 0.55 + t.recoil * 0.4 + t.levelFx * 0.6 + (lvl - 1) * 0.1);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ox, oy, glowR, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
     g = ctx.createRadialGradient(ox - r * 0.35, oy - r * 0.4, r * 0.1, ox, oy, r);
     g.addColorStop(0, shadeColor(base, 0.85)); g.addColorStop(0.5, shadeColor(base, 0.1)); g.addColorStop(1, shadeColor(base, -0.5));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ox, oy, r, 0, Math.PI * 2); ctx.fill();
+    if (lvl >= 3) { ctx.strokeStyle = gold; ctx.lineWidth = 1.6; ctx.stroke(); }
 
     // Icon on orb
-    ctx.font = `${S * 0.2}px serif`;
+    ctx.font = `${S * 0.2 * (1 + (lvl - 1) * 0.12)}px serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(def.icon, ox, oy + 1);
 
     ringPass(false);
-    // Orbiting spark (passes in front / behind)
-    const sx = ox + Math.cos(ringA) * r * 1.7, sy = oy + Math.sin(ringA) * r * 0.55;
-    ctx.fillStyle = '#fff'; ctx.globalAlpha = Math.sin(ringA) > 0 ? 1 : 0.4;
-    ctx.beginPath(); ctx.arc(sx, sy, S * 0.025, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    rings.forEach((rg, i) => {
+      const a = now * rg.sp + t.phase + i * 2, ex = Math.cos(a) * r * rg.rx, ey = Math.sin(a) * r * rg.ry;
+      const sx = ox + ex * Math.cos(rg.tilt) - ey * Math.sin(rg.tilt), sy = oy + ex * Math.sin(rg.tilt) + ey * Math.cos(rg.tilt);
+      ctx.fillStyle = '#fff'; ctx.globalAlpha = Math.sin(a) > 0 ? 1 : 0.4;
+      ctx.beginPath(); ctx.arc(sx, sy, S * 0.025, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+    });
+
+    // Crown: 3 prongs at level 2, 5 golden spires at level 3
+    let crownH = 0;
+    if (lvl >= 2) {
+      const n = lvl >= 3 ? 5 : 3;
+      crownH = r * (lvl >= 3 ? 1.1 : 0.7);
+      ctx.fillStyle = lvl >= 3 ? gold : shadeColor(base, 0.55);
+      ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 1;
+      for (let i = 0; i < n; i++) {
+        const u = i / (n - 1) - 0.5;
+        const bx = ox + u * r * 1.9, by = oy - r * (0.95 - Math.abs(u) * 0.5), hgt = crownH * (1 - Math.abs(u) * 0.8);
+        ctx.beginPath(); ctx.moveTo(bx - r * 0.13, by); ctx.lineTo(bx + u * r * 0.3, by - hgt); ctx.lineTo(bx + r * 0.13, by); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+    }
+
+    // Element-specific flair that grows with level
+    if (lvl >= 2) {
+      const k = lvl - 1, fa = now + t.phase, n = 2 + k * 2;
+      ctx.save();
+      if (t.type === 'fire') {
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < n; i++) {
+          const u = (fa * 0.9 + i / n) % 1, fx = ox + Math.sin(fa * 6 + i * 2) * r * 0.7, fy = oy - r * 0.6 - u * r * (1.4 + k * 0.8), fr = r * 0.5 * (1 - u) + 1;
+          const fg = ctx.createRadialGradient(fx, fy, 0, fx, fy, fr);
+          fg.addColorStop(0, 'rgba(255,215,90,0.9)'); fg.addColorStop(1, 'rgba(255,60,10,0)');
+          ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(fx, fy, fr, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (t.type === 'water') {
+        for (let i = 0; i < n + 1; i++) {
+          const a = fa * 1.8 + i * Math.PI * 2 / (n + 1), dx = ox + Math.cos(a) * r * 1.6, dy = oy + Math.sin(a) * r * 0.55 - Math.abs(Math.sin(a * 2)) * r * 0.35;
+          ctx.fillStyle = 'rgba(170,225,255,0.9)'; ctx.beginPath(); ctx.arc(dx, dy, r * 0.17, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(dx - 1, dy - 1, r * 0.06, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (t.type === 'light') {
+        ctx.globalCompositeOperation = 'lighter';
+        const rays = lvl >= 3 ? 10 : 6;
+        for (let i = 0; i < rays; i++) {
+          const a = fa * 0.5 + i * Math.PI * 2 / rays, L = r * (2.3 + k * 0.7);
+          ctx.fillStyle = 'rgba(255,240,150,' + (0.3 + 0.12 * Math.sin(fa * 3 + i)) + ')';
+          ctx.beginPath(); ctx.moveTo(ox + Math.cos(a - 0.07) * r, oy + Math.sin(a - 0.07) * r);
+          ctx.lineTo(ox + Math.cos(a) * L, oy + Math.sin(a) * L); ctx.lineTo(ox + Math.cos(a + 0.07) * r, oy + Math.sin(a + 0.07) * r); ctx.closePath(); ctx.fill();
+        }
+      } else if (t.type === 'earth') {
+        for (let i = 0; i < n; i++) {
+          const a = fa * 1.1 + i * Math.PI * 2 / n, rx2 = ox + Math.cos(a) * r * 2, ry2 = oy + Math.sin(a) * r * 0.6 - r * 0.2, rs = r * 0.3;
+          ctx.fillStyle = '#a88858'; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(rx2 - rs, ry2); ctx.lineTo(rx2 - rs * 0.3, ry2 - rs); ctx.lineTo(rx2 + rs, ry2 - rs * 0.3); ctx.lineTo(rx2 + rs * 0.5, ry2 + rs); ctx.lineTo(rx2 - rs * 0.6, ry2 + rs * 0.7); ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+      } else if (t.type === 'dark') {
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 2 + k; i++) {
+          const a = fa * (1.5 + i * 0.4) + i * 2;
+          ctx.strokeStyle = 'rgba(190,110,255,0.75)'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.ellipse(ox, oy, r * (1.45 + i * 0.28), r * (1.1 + i * 0.2), 0, a, a + 1.3); ctx.stroke();
+        }
+        if (lvl >= 3) {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.strokeStyle = 'rgba(10,0,25,0.8)'; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(ox, oy, r * 1.25, 0, Math.PI * 2); ctx.stroke();
+        }
+      } else if (t.type === 'nature') {
+        ctx.strokeStyle = '#3a9a38'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+        ctx.beginPath();
+        for (let i = 0; i <= 12; i++) {
+          const u = i / 12, vx = p.x + Math.sin(u * 9 + fa) * wB * 0.55, vy = pBase - u * ph;
+          i ? ctx.lineTo(vx, vy) : ctx.moveTo(vx, vy);
+        }
+        ctx.stroke();
+        for (let i = 0; i < n; i++) {
+          const a = fa * 1.4 + i * Math.PI * 2 / n, lx = ox + Math.cos(a) * r * 1.8, ly = oy + Math.sin(a) * r * 0.6;
+          ctx.save(); ctx.translate(lx, ly); ctx.rotate(a + 1);
+          ctx.fillStyle = i % 2 ? '#5ad050' : '#3a9a38'; ctx.beginPath(); ctx.ellipse(0, 0, r * 0.32, r * 0.14, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+        }
+      } else {   // arrow tower: floating arrows circle the orb
+        for (let i = 0; i < n; i++) {
+          const a = fa * 1.3 + i * Math.PI * 2 / n, ax = ox + Math.cos(a) * r * 1.9, ay = oy + Math.sin(a) * r * 0.6 - r * 0.15;
+          ctx.save(); ctx.translate(ax, ay); ctx.rotate(a + Math.PI / 2);
+          ctx.strokeStyle = '#d8f0a0'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(-r * 0.5, 0); ctx.lineTo(r * 0.45, 0); ctx.stroke();
+          ctx.fillStyle = '#f0ffc0'; ctx.beginPath(); ctx.moveTo(r * 0.6, 0); ctx.lineTo(r * 0.35, -r * 0.14); ctx.lineTo(r * 0.35, r * 0.14); ctx.closePath(); ctx.fill();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Level-up burst: expanding golden ring on the ground
+    if (t.levelFx > 0.03) {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(255,225,120,' + t.levelFx + ')'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(p.x, baseCy + baseH * 0.5, S * (0.4 + (1 - t.levelFx) * 1.5), S * (0.2 + (1 - t.levelFx) * 0.75), 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
 
     // Level badge for upgraded towers
     if (lvl > 1) {
@@ -1184,7 +1346,7 @@ function drawTowers() {
       ctx.font = `bold ${S * 0.2}px serif`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
       ctx.fillStyle = lvl >= 3 ? '#ffd700' : '#c8e880';
-      ctx.fillText(stars, p.x, oy - r * 1.5 - 1);
+      ctx.fillText(stars, p.x, oy - r * 1.5 - crownH - 1);
     }
 
     // Range ring when selected
@@ -2048,6 +2210,9 @@ function updateTowerInfo(tower) {
     (canUpgrade ? `<br><span style="color:#80e880;font-size:10px">▲ Lv${lvl+1}: +${nextUpg.cost}g → DMG ${nextUpg.damage} | ${nextUpg.rate.toFixed(1)}/s</span>` : (lvl === maxLevel && hasUpgrades ? `<br><span style="color:#f0d060;font-size:10px">✦ MAX LEVEL</span>` : ''));
 
   sellBtn.style.display = 'block';
+  const confirming = sellConfirmTower === tower;
+  sellBtn.textContent = confirming ? `⚠ Click again to sell (+${stats.sells}g)` : '💰 Sell Tower';
+  sellBtn.classList.toggle('confirm', confirming);
 
   if (canUpgrade) {
     upgradeBtn.style.display = 'block';
@@ -2105,8 +2270,25 @@ document.getElementById('upgrade-btn').onclick = () => {
   if (selectedTower) upgradeTower(selectedTower);
 };
 
+// Selling needs a second click (the button sits right next to Upgrade)
+let sellConfirmTower = null, sellConfirmTimer = null;
+function cancelSellConfirm() {
+  clearTimeout(sellConfirmTimer);
+  sellConfirmTower = null;
+  if (selectedTower) updateTowerInfo(selectedTower);
+}
 document.getElementById('sell-btn').onclick = () => {
-  if (selectedTower) sellTower(selectedTower);
+  if (!selectedTower) return;
+  if (sellConfirmTower === selectedTower) {
+    clearTimeout(sellConfirmTimer);
+    sellConfirmTower = null;
+    sellTower(selectedTower);
+  } else {
+    sellConfirmTower = selectedTower;
+    updateTowerInfo(selectedTower);
+    clearTimeout(sellConfirmTimer);
+    sellConfirmTimer = setTimeout(cancelSellConfirm, 3000);
+  }
 };
 
 document.getElementById('wave-btn').onclick = startWave;

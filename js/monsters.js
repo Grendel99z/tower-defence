@@ -749,6 +749,14 @@ function drawMonster(ctx, e) {
   fn(K);
   ctx.restore();
 
+  // Brief white flash when hit
+  if (e.flash > 0.02) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const fg = ctx.createRadialGradient(e.x, e.y - e.size * 0.2, 0, e.x, e.y - e.size * 0.2, e.size * 1.3);
+    fg.addColorStop(0, 'rgba(255,255,255,' + (e.flash * 0.6) + ')'); fg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(e.x, e.y - e.size * 0.2, e.size * 1.3, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+
   // Status effects
   if (e.burn) {
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
@@ -773,4 +781,101 @@ function drawMonster(ctx, e) {
     }
     ctx.restore();
   }
+}
+
+// ── Death animations ──────────────────────────────────────────────────────────
+// A killed monster leaves a "corpse" that plays an animation, plus particles:
+//   collapse – tips over backwards, dust puff, fades      (most monsters)
+//   shatter  – skeleton bursts into bones + a bouncing skull
+//   dissolve – wraith / reaper stretch upward into drifting wisps
+//   boss     – trembles and flickers, then explodes in shockwaves and screen shake
+const DEATH_LIFE = { collapse: 0.95, dissolve: 1.1, boss: 2.0 };
+
+function spawnDeath(e) {
+  const s = e.size, rnd = Math.random;
+  const kind = e.isBoss ? 'boss' : e.shape === 'skeleton' ? 'shatter'
+    : (e.shape === 'wraith' || e.shape === 'reaper') ? 'dissolve' : 'collapse';
+  if (kind !== 'shatter') {
+    corpses.push({ shape: e.shape, x: e.x, y: e.y, size: s, face: e.face || 1, walk: e.walk || 0, id: e.id,
+      isBoss: !!e.isBoss, burn: e.burn ? {} : null, slow: e.slow ? {} : null, kind, age: 0, life: DEATH_LIFE[kind] });
+  }
+  const P = o => particles.push(Object.assign({ vx: 0, vy: 0, type: 'hit' }, o));
+  const ground = e.y + s * 0.9;
+  if (kind === 'collapse') {
+    for (let i = 0; i < 7; i++) P({ x: e.x + (rnd() - 0.5) * s * 1.4, y: ground, vx: (rnd() - 0.5) * 1.4, vy: -0.2 - rnd() * 0.5,
+      life: 0.8, maxLife: 0.8, color: '#9a9084', size: s * (0.2 + rnd() * 0.2) });
+  } else if (kind === 'shatter') {
+    for (let i = 0; i < 10; i++) P({ type: 'bone', x: e.x + (rnd() - 0.5) * s, y: e.y + (rnd() - 0.8) * s,
+      vx: (rnd() - 0.5) * 3.2, vy: -1.2 - rnd() * 2.6, gy: ground - rnd() * 3, rot: rnd() * 6.28, vr: (rnd() - 0.5) * 0.5,
+      len: s * (0.3 + rnd() * 0.35), life: 1.7, maxLife: 1.7, color: rnd() < 0.5 ? '#dcd5b6' : '#b9b190', size: 0 });
+    P({ type: 'skull', x: e.x, y: e.y - s * 0.9, vx: (rnd() - 0.5) * 2, vy: -2.6, gy: ground, rot: 0, vr: 0.2,
+      size: s * 0.34, life: 1.9, maxLife: 1.9, color: '#dcd5b6' });
+    for (let i = 0; i < 5; i++) P({ x: e.x + (rnd() - 0.5) * s, y: ground, vx: (rnd() - 0.5), vy: -0.3 - rnd() * 0.4,
+      life: 0.7, maxLife: 0.7, color: '#a89f88', size: s * 0.2 });
+  } else if (kind === 'dissolve') {
+    const rgb = e.shape === 'reaper' ? '170,70,255' : '120,205,255';
+    for (let i = 0; i < 14; i++) P({ type: 'wisp', x: e.x + (rnd() - 0.5) * s, y: e.y + (rnd() - 0.5) * s * 1.6,
+      vx: (rnd() - 0.5) * 0.4, vy: -0.5 - rnd() * 0.8, life: 1.1, maxLife: 1.1, color: rgb, size: s * (0.25 + rnd() * 0.3) });
+  }
+  if (e.burn) for (let i = 0; i < 8; i++) P({ x: e.x + (rnd() - 0.5) * s, y: e.y, vx: (rnd() - 0.5) * 1.2, vy: -1 - rnd() * 1.6,
+    life: 0.8, maxLife: 0.8, color: rnd() < 0.5 ? '#ff7a20' : '#ffd860', size: 2 + rnd() * 2.5 });
+  if (e.slow) for (let i = 0; i < 8; i++) { const a = rnd() * 6.28; P({ x: e.x, y: e.y, vx: Math.cos(a) * 2.4, vy: Math.sin(a) * 2.4 - 0.6,
+    life: 0.6, maxLife: 0.6, color: rnd() < 0.5 ? '#cfeeff' : '#6ab4ff', size: 2 + rnd() * 2 }); }
+}
+
+function updateCorpses(dt) {
+  for (let i = corpses.length - 1; i >= 0; i--) {
+    const c = corpses[i];
+    c.age += dt;
+    if (c.kind === 'boss') {
+      if (c.age < 1.2) shake = Math.max(shake, 0.15 + c.age * 0.3);
+      else if (!c.burst) {
+        c.burst = true; shake = 1;
+        const s = c.size, cy = c.y - s * 0.2;
+        [['255,230,140', 3.4, 0.9], ['255,120,60', 2.4, 1.1], ['170,120,255', 4.6, 1.3]].forEach(([col, k, life]) =>
+          particles.push({ type: 'ring', x: c.x, y: cy, vx: 0, vy: 0, maxR: s * k, life, maxLife: life, color: col }));
+        const cols = ['#e05020', '#3080c8', '#f0d858', '#a07848', '#a050ff', '#30c848', '#ffffff'];
+        for (let j = 0; j < 44; j++) {
+          const a = Math.random() * 6.28, sp = 1 + Math.random() * 4.5;
+          particles.push({ type: 'hit', x: c.x, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 0.5,
+            life: 0.9, maxLife: 0.9, color: cols[j % cols.length], size: 3 + Math.random() * 5 });
+        }
+      }
+    }
+    if (c.age >= c.life) corpses.splice(i, 1);
+  }
+}
+
+function drawCorpses() {
+  corpses.forEach(c => {
+    const k = Math.min(1, c.age / c.life), s = c.size;
+    // shadow shrinks away
+    ctx.fillStyle = `rgba(0,0,0,${0.3 * (1 - k)})`;
+    ctx.beginPath(); ctx.ellipse(c.x, c.y + s * 0.9, s * 0.7, s * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.save();
+    if (c.kind === 'collapse') {
+      const fall = Math.min(1, c.age / 0.45), ease = fall * fall * (3 - 2 * fall);
+      const px = c.x, py = c.y + s * 0.95;
+      ctx.translate(px, py); ctx.rotate(ease * 1.45 * -c.face); ctx.translate(-px, -py);
+      ctx.globalAlpha = c.age < 0.5 ? 1 : Math.max(0, 1 - (c.age - 0.5) / (c.life - 0.5));
+    } else if (c.kind === 'dissolve') {
+      ctx.translate(c.x, c.y); ctx.scale(1 - k * 0.3, 1 + k * 0.8); ctx.translate(-c.x, -c.y - k * s * 0.9);
+      ctx.globalAlpha = Math.max(0, (1 - k) * 0.9);
+    } else if (c.kind === 'boss') {
+      if (c.age >= 1.2) { ctx.restore(); return; }
+      const t = c.age / 1.2;
+      ctx.translate(Math.sin(c.age * 90) * s * 0.04 * (0.3 + t), 0);
+      ctx.globalAlpha = Math.sin(c.age * 38) > 0 ? 1 : 0.55;
+    }
+    drawMonster(ctx, c);
+    ctx.restore();
+    if (c.kind === 'boss' && c.age < 1.2) {         // building white-hot glow
+      const t = c.age / 1.2;
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(c.x, c.y - s * 0.2, 0, c.x, c.y - s * 0.2, s * (0.8 + t * 1.6));
+      g.addColorStop(0, `rgba(255,255,255,${0.15 + t * 0.7})`); g.addColorStop(1, 'rgba(255,200,120,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y - s * 0.2, s * (0.8 + t * 1.6), 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+  });
 }

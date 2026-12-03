@@ -170,6 +170,8 @@ let gold = 300, lives = 20, wave = 0, score = 0;
 let gameSpeed = 1;
 let waveActive = false, waveEnemies = [], enemiesLeft = 0, spawnTimer = 0, spawnIndex = 0;
 let enemies = [], towers = [], bullets = [], particles = [];
+let corpses = [], shake = 0;   // death animations + screen shake
+let nextPlan = null;          // pre-rolled next wave (for the preview panel)
 let streams = [];   // visual-only attack effects (flame jets, water gushes, beams...)
 const STREAM_TYPES = new Set(['fire', 'water', 'light', 'dark', 'nature']);
 let selectedType = 'arrow', selectedTower = null;
@@ -761,7 +763,7 @@ function hitEnemy(enemy, def, type, isSplash) {
   if (def.lifesteal) score += Math.floor(dmg * def.lifesteal);
 
   if (enemy.hp <= 0) killEnemy(enemy);
-  else spawnDamageNumber(enemy.x, enemy.y, dmg);
+  else { enemy.flash = 1; spawnDamageNumber(enemy.x, enemy.y, dmg); }
 }
 
 function killEnemy(enemy) {
@@ -769,7 +771,7 @@ function killEnemy(enemy) {
   score += enemy.reward * wave;
   updateGold();
   updateScore();
-  spawnDeathParticles(enemy.x, enemy.y, enemy.color);
+  spawnDeath(enemy);
   playSound(enemy.isBoss ? 'death_boss' : 'death_normal');
   enemies = enemies.filter(e => e !== enemy);
 }
@@ -778,6 +780,7 @@ function killEnemy(enemy) {
 function updateEnemies(dt) {
   for (let i = enemies.length - 1; i >= 0; i--) {
     const e = enemies[i];
+    if (e.flash) e.flash = Math.max(0, e.flash - dt * 7);
     let spd = e.spd;
     if (e.slow) {
       spd *= e.slow.factor;
@@ -890,12 +893,18 @@ function spawnDamageNumber(x, y, dmg) {
 }
 function updateParticles(dt) {
   updateStreams(dt);
+  updateCorpses(dt);
+  shake = Math.max(0, shake - dt * 1.2);
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
     p.life -= dt;
     p.x += p.vx;
     p.y += p.vy;
     if (p.type === 'death') p.vy += 0.08;
+    else if (p.type === 'bone' || p.type === 'skull') {
+      p.vy += 0.3; p.rot += p.vr;
+      if (p.y > p.gy) { p.y = p.gy; p.vy *= -0.35; p.vx *= 0.6; p.vr *= 0.6; }
+    } else if (p.type === 'wisp') p.vx += (Math.random() - 0.5) * 0.06;
     if (p.life <= 0) particles.splice(i, 1);
   }
 }
@@ -1725,6 +1734,28 @@ function drawParticles() {
       ctx.fillStyle = '#ffe080';
       ctx.fillText(p.text, p.x, p.y);
       ctx.globalAlpha = 1;
+    } else if (p.type === 'bone') {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.globalAlpha = Math.min(1, alpha * 2.5);
+      ctx.fillStyle = p.color; ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 0.8;
+      ctx.fillRect(-p.len / 2, -1.4, p.len, 2.8);
+      [-1, 1].forEach(sd => { ctx.beginPath(); ctx.arc(sd * p.len / 2, 0, 2.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); });
+      ctx.restore();
+    } else if (p.type === 'skull') {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.globalAlpha = Math.min(1, alpha * 2.5);
+      ctx.fillStyle = p.color; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(0, 0, p.size, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#10101a';
+      ctx.beginPath(); ctx.arc(-p.size * 0.35, -p.size * 0.1, p.size * 0.22, 0, Math.PI * 2); ctx.arc(p.size * 0.35, -p.size * 0.1, p.size * 0.22, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else if (p.type === 'wisp') {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const wg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size);
+      wg.addColorStop(0, 'rgba(' + p.color + ',' + (0.7 * alpha) + ')'); wg.addColorStop(1, 'rgba(' + p.color + ',0)');
+      ctx.fillStyle = wg; ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    } else if (p.type === 'ring') {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(' + p.color + ',' + (0.9 * alpha) + ')'; ctx.lineWidth = 2 + 6 * alpha;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.maxR * (1 - alpha * alpha), 0, Math.PI * 2); ctx.stroke(); ctx.restore();
     } else {
       ctx.globalAlpha = alpha;
       ctx.fillStyle = p.color;
@@ -1945,15 +1976,19 @@ function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = '#0d1520';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.save();
+  if (shake > 0.02) ctx.translate((Math.random() - 0.5) * shake * 12, (Math.random() - 0.5) * shake * 12);
   drawPath();   // terrain first, then grid lines on top
   drawGrid();
   drawKing();
   drawHoverTower();
   drawTowers();
+  drawCorpses();
   drawEnemies();
   drawBullets();
   drawStreams();
   drawParticles();
+  ctx.restore();
 
   // Wave countdown overlay
   if (!waveActive && wave > 0 && !gameOver) {
@@ -1968,17 +2003,130 @@ function draw() {
 }
 
 // \u2500\u2500 Wave & Spawn Logic \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+// ── Wave preview ──────────────────────────────────────────────────────────────
+function makeWavePlan(w) {
+  if (w > TOTAL_WAVES) return null;
+  // From wave 7 onwards 2 distinct random elements imbue the wave
+  const elements = w >= 7 ? [...WAVE_ELEMENT_DEFS].sort(() => Math.random() - 0.5).slice(0, 2) : [];
+  return { wave: w, elements, queue: buildWaveQueue(w) };
+}
+
+// Which towers are best (and worst) against the planned wave, using the real damage rules
+let waveAdvice = { best: [], avoid: [] };
+function adviseWave(plan) {
+  const groups = new Map();
+  plan.queue.forEach(q => { const g = groups.get(q.name) || { t: q, n: 0 }; g.n++; groups.set(q.name, g); });
+  const list = [...groups.values()];
+  const totalHp = list.reduce((a, g) => a + g.n * g.t.hp, 0) || 1;
+  const imbued = new Set(plan.elements.map(e => e.id));
+  const hasBoss = list.some(g => g.t.isBoss);
+  const share = pred => list.reduce((a, g) => a + (pred(g.t) ? g.n * g.t.hp / totalHp : 0), 0);
+  const armoredShare = share(t => (t.armor || 0) >= 0.15), fastShare = share(t => t.spd >= 1.1);
+  const pool = Object.keys(TOWER_DEFS).filter(isUnlocked);
+
+  const scored = pool.map(id => {
+    const d = TOWER_DEFS[id];
+    let score = 0;
+    list.forEach(({ t, n }) => {
+      let f = d.damage * d.rate;
+      f *= Math.max(0.35, 1 - (t.armor || 0) + (d.armor || 0));
+      if (d.element && (t.isBoss || imbued.has(d.element))) f *= 0.3;     // imbued / boss resist their own element
+      if (id === 'arrow' && t.isReaper) f *= 0.5;
+      if (id === 'arrow' && t.isTanky) f *= 0.8;
+      if (t.isBoss && d.bossDamageBonus) f *= 1 + d.bossDamageBonus;
+      if (d.multi) f *= 1 + (d.multi - 1) * 0.3;
+      if (d.burnDps && !t.isBoss) f += d.rate * d.burnDps * d.burnDur * 0.5;
+      if (d.slow) f *= 1 + (1 - d.slow) * 0.8;
+      score += (n * t.hp / totalHp) * f;
+    });
+    return { id, score: score * (0.8 + d.range * 0.1) / Math.sqrt(d.cost) };
+  }).sort((a, b) => b.score - a.score);
+
+  const why = {
+    arrow: hasBoss ? 'bosses resist elements, arrows hit full' : imbued.size ? 'unaffected by the imbued elements' : 'cheap, fast and reliable',
+    fire: 'burns packs of tanky monsters',
+    water: fastShare > 0.3 ? 'slows the fast monsters' : 'slows everything down',
+    light: 'long range, heavy hits',
+    earth: armoredShare > 0.3 ? 'strips armour from the armoured' : 'shreds enemy armour',
+    dark: hasBoss ? '+50% vs bosses, hits 3 targets' : 'hits 3 targets at once',
+    nature: 'hits many at once',
+  };
+  // One main damage dealer + one support (slow / armour shred) when the wave calls for it
+  let best = [];
+  if (pool.length > 1) {
+    const main = scored[0];
+    const sup = [];
+    if (pool.includes('water') && !imbued.has('water') && !hasBoss) sup.push({ id: 'water', v: fastShare * 1.2 + 0.25 });
+    if (pool.includes('earth') && !imbued.has('earth') && !hasBoss) sup.push({ id: 'earth', v: armoredShare * 1.3 + 0.1 });
+    sup.sort((a, b) => b.v - a.v);
+    const second = (sup.length && sup[0].v >= 0.45 && sup[0].id !== main.id) ? sup[0].id
+      : scored.find(x => x.id !== main.id).id;
+    best = [main.id, second].map(id => ({ id, why: why[id] }));
+  }
+  const avoid = pool.filter(id => TOWER_DEFS[id].element && imbued.has(TOWER_DEFS[id].element));
+  const notes = [];
+  if (hasBoss && pool.length > 1) notes.push('Boss resists every element (30% dmg). Arrows and Dark do best on it');
+  if (list.some(g => g.t.isReaper) && pool.includes('arrow')) notes.push('Arrow towers are weak vs Reapers');
+  if (list.some(g => g.t.isTanky) && pool.includes('arrow')) notes.push('Giants resist arrows');
+  return { best, avoid, notes, onlyArrow: pool.length <= 1 };
+}
+
+function renderWavePreview() {
+  const box = document.getElementById('wave-preview');
+  if (!box) return;
+  if (!nextPlan) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  const groups = new Map();
+  nextPlan.queue.forEach(q => {
+    const g = groups.get(q.name) || { t: q, n: 0 };
+    g.n++; groups.set(q.name, g);
+  });
+  const list = [...groups.values()].sort((a, b) => (b.t.isBoss ? 1 : 0) - (a.t.isBoss ? 1 : 0));
+  box.innerHTML = '<h3>Next Wave ' + nextPlan.wave + '</h3>' +
+    '<div class="wp-sub">' + nextPlan.queue.length + ' monsters' + (list.some(g => g.t.isBoss) ? ' &middot; <b style="color:#ff7a5a">BOSS</b>' : '') + '</div>' +
+    (nextPlan.elements.length
+      ? '<div class="wp-warn">\u26a0\ufe0f Imbued: ' + nextPlan.elements.map(e => e.icon + e.label).join(' & ') + '<br>those towers deal only 30%</div>'
+      : '');
+  const grid = document.createElement('div');
+  grid.className = 'wp-grid';
+  list.forEach(({ t, n }) => {
+    const tile = document.createElement('div');
+    tile.className = 'wp-tile' + (t.isBoss ? ' boss' : t.isTanky ? ' tank' : t.isReaper ? ' reaper' : '');
+    tile.title = t.name + ' x' + n + ' \u2014 ' + t.hp + ' HP' + (t.armor ? ', ' + Math.round(t.armor * 100) + '% armor' : '');
+    const cv = document.createElement('canvas');
+    cv.width = 88; cv.height = 96; cv.style.width = '44px'; cv.style.height = '48px';
+    const c2 = cv.getContext('2d'); c2.scale(2, 2);
+    drawMonster(c2, { x: 22, y: 30, size: t.isBoss ? 8 : 11, shape: t.shape, face: 1, walk: 0.9, id: 0.5 });
+    tile.appendChild(cv);
+    const label = document.createElement('span');
+    label.className = 'wp-n'; label.textContent = '\u00d7' + n;
+    tile.appendChild(label);
+    grid.appendChild(tile);
+  });
+  box.appendChild(grid);
+
+  const adv = adviseWave(nextPlan);
+  waveAdvice = { best: adv.best.map(b => b.id), avoid: adv.avoid };
+  let rec = '';
+  if (adv.onlyArrow) {
+    rec = '<div class="wp-rec"><div class="wp-rec-h">Advice</div><div class="wp-why">Only Arrow Towers for now. Clear wave 5 to unlock every element, then this panel will tell you which to build.</div></div>';
+  } else {
+    rec = '<div class="wp-rec"><div class="wp-rec-h">\u2605 Build these</div>' +
+      adv.best.map(b => '<div class="wp-r"><span class="wp-ri">' + TOWER_DEFS[b.id].icon + '</span><span><b style="color:' + TOWER_DEFS[b.id].color + '">' + TOWER_DEFS[b.id].name + '</b><br><i>' + b.why + '</i></span></div>').join('') +
+      (adv.avoid.length ? '<div class="wp-avoid">\u26a0 Avoid: ' + adv.avoid.map(id => TOWER_DEFS[id].icon + ' ' + TOWER_DEFS[id].name).join(', ') + ' (imbued, 30% dmg)</div>' : '') +
+      adv.notes.map(n => '<div class="wp-note">' + n + '</div>').join('') + '</div>';
+  }
+  box.insertAdjacentHTML('beforeend', rec);
+  if (typeof buildTowerButtons === 'function') buildTowerButtons();   // mark Best / Avoid on the build buttons
+}
+
 function startWave() {
   if (waveActive || gameOver) return;
   autoStartTimer = 0;
   wave++;
-  // From wave 7 onwards pick 2 distinct random elements for this wave
-  if (wave >= 7) {
-    const shuffled = [...WAVE_ELEMENT_DEFS].sort(() => Math.random() - 0.5);
-    currentWaveElements = shuffled.slice(0, 2);
-  } else {
-    currentWaveElements = [];
-  }
+  // Use the pre-rolled plan (shown in the Next Wave preview) so what you saw is what you get
+  const plan = (nextPlan && nextPlan.wave === wave) ? nextPlan : makeWavePlan(wave);
+  currentWaveElements = plan.elements;
   const waveLabel = currentWaveElements.length
     ? `${wave} ${currentWaveElements.map(e => e.icon + e.label).join(' & ')}`
     : `${wave} (Normal)`;
@@ -1994,7 +2142,9 @@ function startWave() {
   } else {
     warn.style.display = 'none';
   }
-  waveEnemies = buildWaveQueue(wave);
+  waveEnemies = plan.queue;
+  nextPlan = makeWavePlan(wave + 1);
+  renderWavePreview();
   spawnIndex = 0;
   spawnTimer = 0;
   enemiesLeft = waveEnemies.length;
@@ -2020,6 +2170,7 @@ function updateWave(dt) {
     if (wave === 5) {
       ELEMENT_DEFS.forEach(e => unlockedElements.add(e.id));
       buildTowerButtons();
+      renderWavePreview();
       showMsg('🌟 Wave 5 cleared! All element towers unlocked!');
     } else {
       showMsg(`Wave ${wave} cleared!`);
@@ -2051,6 +2202,7 @@ function showElementModal() {
     card.innerHTML = `<div class="e-icon">${elem.icon}</div><div class="e-name" style="color:${elem.color}">${elem.name}</div><div class="e-desc">${elem.desc}</div>`;
     card.onclick = () => {
       unlockedElements.add(elem.id);
+      renderWavePreview();
       modal.style.display = 'none';
       elementModalPending = false;
       buildTowerButtons();
@@ -2078,11 +2230,12 @@ function endGame(won) {
 
 function resetGame() {
   gold = 300; lives = 20; wave = 0; score = 0;
-  enemies = []; towers = []; bullets = []; particles = []; streams = [];
+  enemies = []; towers = []; bullets = []; particles = []; streams = []; corpses = []; shake = 0;
   waveActive = false; gameOver = false;
   unlockedElements = new Set();
   currentWaveElements = [];
   autoStartTimer = 0;
+  nextPlan = makeWavePlan(1); renderWavePreview();
   selectedTower = null;
   document.getElementById('overlay').style.display = 'none';
   document.getElementById('upgrade-btn').style.display = 'none';
@@ -2145,7 +2298,7 @@ function buildTowerButtons() {
           : isElem
             ? ` <span style="color:${elemBuilt >= 5 ? '#e05555' : '#888'};font-size:10px">(${elemBuilt}/5)</span>`
             : '';
-      btn.innerHTML = `<div class="t-icon" style="background:${def.color}22;border:1px solid ${def.color}66">${def.icon}</div><div class="t-info"><div class="t-name">${def.name}${limitLabel}</div><div class="t-cost">💰 ${def.cost}</div></div>`;
+      btn.innerHTML = `<div class="t-icon" style="background:${def.color}22;border:1px solid ${def.color}66">${def.icon}</div><div class="t-info"><div class="t-name">${def.name}${limitLabel}${waveAdvice.best.includes(id) ? ' <span class="rec-tag">\u2605 Best</span>' : waveAdvice.avoid.includes(id) ? ' <span class="avoid-tag">\u26a0 Avoid</span>' : ''}</div><div class="t-cost">💰 ${def.cost}</div></div>`;
       btn.onclick = () => { selectedType = id; selectedTower = null; buildTowerButtons(); updateTowerInfo(null); };
     }
 
@@ -2364,5 +2517,6 @@ document.addEventListener('visibilitychange', () => {
 // ── Init ──────────────────────────────────────────────────────────────────────
 resize();
 buildTowerButtons();
+nextPlan = makeWavePlan(1); renderWavePreview();
 updateGold();
 requestAnimationFrame(ts => { lastTime = ts; requestAnimationFrame(loop); });

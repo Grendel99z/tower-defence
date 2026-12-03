@@ -59,3 +59,27 @@ canvas { display: block; width: 100%; height: 100%; }
 #fps { position: fixed; bottom: 6px; left: 6px; font-size: 10px; color: #444; z-index: 5; }
 
 #sell-btn.confirm { background: #b02a2a; border-color: #ff6a6a; color: #fff; font-weight: 700; }
+
+#wave-preview { margin-top: 10px; border-top: 1px solid #2a3040; padding-top: 10px; }
+#wave-preview h3 { margin-bottom: 2px; }
+.wp-sub { font-size: 11px; color: #8a93a8; margin-bottom: 6px; }
+.wp-warn { font-size: 10px; line-height: 1.4; color: #ffd090; background: rgba(120,60,10,0.25); border: 1px solid #7a4010; border-radius: 4px; padding: 4px 6px; margin-bottom: 6px; }
+.wp-grid { display: flex; flex-wrap: wrap; gap: 4px; }
+.wp-tile { position: relative; width: 44px; height: 52px; background: rgba(255,255,255,0.04); border: 1px solid #2a3040; border-radius: 5px; cursor: help; }
+.wp-tile canvas { display: block; }
+.wp-tile .wp-n { position: absolute; right: 2px; bottom: 0; font-size: 11px; font-weight: 700; color: #f0e8d0; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+.wp-tile.boss { border-color: #c0402a; background: rgba(200,60,40,0.14); width: 56px; }
+.wp-tile.boss canvas { margin: 0 auto; }
+.wp-tile.tank { border-color: #b07a20; }
+.wp-tile.reaper { border-color: #8a4ac0; }
+
+.wp-rec { margin-top: 8px; padding-top: 6px; border-top: 1px dashed #2a3040; }
+.wp-rec-h { font-size: 11px; font-weight: 700; color: #f0d060; margin-bottom: 4px; }
+.wp-r { display: flex; gap: 6px; align-items: flex-start; margin-bottom: 5px; font-size: 11px; line-height: 1.3; color: #c8c0b0; }
+.wp-r i { color: #8a93a8; font-style: normal; font-size: 10px; }
+.wp-ri { font-size: 15px; }
+.wp-why { font-size: 10px; line-height: 1.4; color: #a8b0c0; }
+.wp-avoid { font-size: 10px; color: #ff9a7a; margin-top: 3px; line-height: 1.4; }
+.wp-note { font-size: 10px; color: #c8a060; margin-top: 3px; }
+.rec-tag { color: #f0d060; font-size: 9px; font-weight: 700; }
+.avoid-tag { color: #ff8a6a; font-size: 9px; font-weight: 700; }

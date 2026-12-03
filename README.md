@@ -3,7 +3,9 @@
 A browser-based tower defence game. Build elemental towers, unlock new elements, and stop the undead, orcs, trolls and bosses from reaching the Nexus.
 
 ## Play
-Open `index.html` in any modern browser. No build step or dependencies.
+**[▶ Play the live game](https://grendel99z.github.io/tower-defence/)**
+
+Or run it locally: Open `index.html` in any modern browser. No build step or dependencies.
 
 ## Structure
 - `index.html` – page markup

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Element TD</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<div id="ui">
+  <div id="topbar">
+    <span id="topbar-title">⚔ ELEMENT TD</span>
+    <div class="stat"><span class="stat-icon">❤️</span><span>Lives:</span><span class="stat-val" id="lives-val">20</span></div>
+    <div class="stat"><span class="stat-icon">💰</span><span>Gold:</span><span class="stat-val" id="gold-val">200</span></div>
+    <div class="stat"><span class="stat-icon">🌊</span><span>Wave:</span><span class="stat-val" id="wave-val">0</span></div>
+    <div class="stat"><span class="stat-icon">⭐</span><span>Score:</span><span class="stat-val" id="score-val">0</span></div>
+    <button id="wave-btn">▶ Start Wave</button>
+    <button id="speed-btn" style="padding:6px 14px; background:#1a2a3a; border:1px solid #3a5070; color:#7ec8e3; border-radius:4px; cursor:pointer; font-size:13px; font-weight:700; pointer-events:auto; transition:background 0.15s;">⏩ 1×</button>
+  </div>
+  <div id="element-warning" style="display:none; position:fixed; top:42px; left:0; right:200px; z-index:15; background:rgba(40,20,10,0.93); border-bottom:1px solid #7a4010; padding:5px 16px; font-size:12px; color:#ffd090; pointer-events:none; text-align:center; line-height:1.5;"></div>
+  <div id="sidebar">
+    <h3>Build Towers</h3>
+    <div id="tower-buttons"></div>
+    <div id="tower-tooltip"></div>
+    <div style="margin-top:10px; border-top:1px solid #2a3040; padding-top:10px;">
+      <h3>Selected Tower</h3>
+      <div id="tower-info">Click a tower on the map to see info.</div>
+      <button id="upgrade-btn" style="display:none">⬆ Upgrade</button>
+      <button id="sell-btn" style="display:none">💰 Sell Tower</button>
+    </div>
+  </div>
+</div>
+
+<div id="canvas-wrap">
+  <canvas id="gameCanvas"></canvas>
+</div>
+
+<div id="overlay">
+  <h1>⚔ ELEMENT TD</h1>
+  <p>Build towers to defend the path! Survive all waves.<br>Survive wave 5 to unlock all elemental towers.</p>
+  <button id="start-btn">⚔ Begin</button>
+</div>
+
+<div id="element-modal">
+  <h2>✨ ELEMENTAL POWER UNLOCKED</h2>
+  <p>You have cleared wave 5! Choose an element to unlock:</p>
+  <div id="element-choices"></div>
+</div>
+
+<div id="msg-banner"></div>
+<div id="fps"></div>
+
+<script src="js/monsters.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

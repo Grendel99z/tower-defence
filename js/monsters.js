@@ -1,0 +1,539 @@
+// ── Monsters ──────────────────────────────────────────────────────────────────
+// Shaded, animated creatures: each one has a walk cycle (legs/arms swing, body bobs),
+// faces the direction it is walking, and reacts to burn / slow status.
+// Coordinates inside each drawer are in "size units" (1 unit = enemy size), relative to
+// the enemy's centre; K.X()/K.Y() convert them to screen pixels and mirror for facing.
+
+function parseColor(c) {
+  if (c[0] === '#') { const n = parseInt(c.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; }
+  const m = c.match(/[\d.]+/g);
+  return [+m[0], +m[1], +m[2]];
+}
+function mixHex(a, b, t) {
+  const A = parseColor(a), B = parseColor(b);
+  return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+
+// ── Drawing helpers ──
+function mLimb(K, pts, w, col) {
+  const c = K.ctx, s = K.s;
+  const path = (ox, oy) => {
+    c.beginPath();
+    pts.forEach(([ux, uy], i) => { const px = K.X(ux) + ox, py = K.Y(uy) + oy; i ? c.lineTo(px, py) : c.moveTo(px, py); });
+  };
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = w * s + 1.8; path(0, 0); c.stroke();
+  c.strokeStyle = shadeColor(col, -0.3); c.lineWidth = w * s; path(0, 0); c.stroke();
+  c.strokeStyle = col; c.lineWidth = w * s * 0.62; path(-s * 0.03, -s * 0.03); c.stroke();
+  c.strokeStyle = shadeColor(col, 0.32); c.lineWidth = Math.max(0.8, w * s * 0.2); path(-s * 0.07, -s * 0.06); c.stroke();
+}
+
+function mBlob(K, ux, uy, rx, ry, col, rot = 0) {
+  const c = K.ctx, s = K.s, x = K.X(ux), y = K.Y(uy);
+  const g = c.createRadialGradient(x - rx * s * 0.35, y - ry * s * 0.4, s * 0.04, x, y, Math.max(rx, ry) * s * 1.15);
+  g.addColorStop(0, shadeColor(col, 0.38)); g.addColorStop(0.55, col); g.addColorStop(1, shadeColor(col, -0.5));
+  c.fillStyle = g; c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 1;
+  c.beginPath(); c.ellipse(x, y, Math.abs(rx * s), Math.abs(ry * s), rot * K.f, 0, Math.PI * 2); c.fill(); c.stroke();
+}
+
+// Filled shape from a list of [ux,uy] points. Smooth (organic) unless o.sharp.
+function mPoly(K, pts, col, o = {}) {
+  const c = K.ctx;
+  const P = pts.map(([a, b]) => [K.X(a), K.Y(b)]);
+  let x0 = Infinity, x1 = -Infinity;
+  P.forEach(p => { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); });
+  const g = c.createLinearGradient(x0, 0, x1 + 0.01, 0);
+  g.addColorStop(0, shadeColor(col, 0.28)); g.addColorStop(0.45, col); g.addColorStop(1, shadeColor(col, -0.5));
+  c.fillStyle = o.flat ? col : g;
+  c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 1; c.lineJoin = 'round';
+  c.beginPath();
+  if (o.sharp) {
+    P.forEach(([px, py], i) => i ? c.lineTo(px, py) : c.moveTo(px, py));
+  } else {
+    const n = P.length, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const m0 = mid(P[n - 1], P[0]);
+    c.moveTo(m0[0], m0[1]);
+    for (let i = 0; i < n; i++) { const p = P[i], m = mid(p, P[(i + 1) % n]); c.quadraticCurveTo(p[0], p[1], m[0], m[1]); }
+  }
+  c.closePath(); c.fill();
+  if (!o.noStroke) c.stroke();
+}
+
+function mLine(K, pts, col, w, alpha = 1) {
+  const c = K.ctx;
+  c.save(); c.globalAlpha = alpha; c.strokeStyle = col; c.lineWidth = w; c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath(); pts.forEach(([ux, uy], i) => i ? c.lineTo(K.X(ux), K.Y(uy)) : c.moveTo(K.X(ux), K.Y(uy)));
+  c.stroke(); c.restore();
+}
+
+function mGlow(K, ux, uy, r, col, a = 1) {
+  const c = K.ctx, x = K.X(ux), y = K.Y(uy), R = r * K.s;
+  c.save(); c.globalCompositeOperation = 'lighter';
+  const g = c.createRadialGradient(x, y, 0, x, y, R);
+  g.addColorStop(0, col.replace('A', a)); g.addColorStop(1, col.replace('A', 0));
+  c.fillStyle = g; c.beginPath(); c.arc(x, y, R, 0, Math.PI * 2); c.fill(); c.restore();
+}
+
+function mEye(K, ux, uy, r, rgb, a = 1) {
+  const c = K.ctx;
+  mGlow(K, ux, uy, r * 2.6, `rgba(${rgb},A)`, 0.8 * a);
+  c.fillStyle = `rgba(255,255,255,${0.9 * a})`;
+  c.beginPath(); c.arc(K.X(ux), K.Y(uy), r * K.s * 0.55, 0, Math.PI * 2); c.fill();
+}
+
+function mCurve(p0, cp, p1, n = 8) {
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, a = (1 - t) * (1 - t), b = 2 * (1 - t) * t, d = t * t;
+    out.push([a * p0[0] + b * cp[0] + d * p1[0], a * p0[1] + b * cp[1] + d * p1[1]]);
+  }
+  return out;
+}
+
+// Two legs with a walk cycle. o: { hx, hipY, stride, lift, w, col, boot, dragFar }
+function mLegs(K, o) {
+  const hipY = o.hipY ?? 0.25, stride = o.stride ?? 0.3, lift = o.lift ?? 0.16, w = o.w ?? 0.22;
+  [1, 0].forEach(k => {
+    const a = K.ph + k * Math.PI;
+    const far = k === 1;
+    const st = far && o.dragFar ? stride * 0.5 : stride;
+    const up = far && o.dragFar ? 0 : Math.max(0, Math.cos(a));
+    const hipX = (far ? -1 : 1) * o.hx;
+    const fx = hipX + Math.sin(a) * st, fy = 0.95 - up * lift;
+    const knee = [(hipX + fx) / 2 + 0.07, (hipY + fy) / 2 + 0.02];
+    mLimb(K, [[hipX, hipY], knee, [fx, fy]], w, far ? mixHex(o.col, '#000000', 0.28) : o.col);
+    mBlob(K, fx + 0.08, fy + 0.01, 0.17, 0.09, far ? mixHex(o.boot, '#000000', 0.25) : o.boot);
+  });
+}
+
+// ── Zombie ────────────────────────────────────────────────────────────────────
+function drawZombie(K) {
+  const { ctx: c, ph, now, e, T, s } = K;
+  const skin = T('#8aa274'), shirt = T('#6a5240'), pants = T('#3b3a4c');
+  const bob = Math.abs(Math.sin(ph)) * 0.05;
+  mLegs(K, { hx: 0.14, hipY: 0.3, stride: 0.2, lift: 0.08, w: 0.2, col: pants, boot: T('#2b2520'), dragFar: true });
+  c.save(); c.translate(0, -bob * s);
+  const sway = Math.sin(now * 3 + e.id * 9) * 0.05;
+  mLimb(K, [[0.0, -0.45], [0.35, -0.5 + sway], [0.85, -0.46 + sway * 1.4]], 0.16, mixHex(skin, '#000000', 0.25));
+  mPoly(K, [[0.05, -0.66], [0.4, -0.52], [0.38, -0.05], [0.3, 0.38], [-0.25, 0.4], [-0.34, -0.05], [-0.28, -0.5]], shirt);
+  mPoly(K, [[-0.25, 0.36], [-0.15, 0.52], [-0.05, 0.38], [0.05, 0.54], [0.15, 0.4], [0.26, 0.52], [0.3, 0.36]], shirt, { sharp: true });
+  mBlob(K, 0.18, -0.12, 0.13, 0.17, '#6a2a24');                         // open wound
+  [-0.19, -0.12, -0.05].forEach(y => mLine(K, [[0.1, y], [0.26, y]], '#d8d0b8', 1.2));
+  mLine(K, [[-0.3, 0.2], [0.34, 0.2]], '#2a2018', 2.2);
+  mLimb(K, [[0.28, -0.5], [0.62, -0.42 + sway], [1.0, -0.34 + sway]], 0.17, skin);
+  mBlob(K, 1.03, -0.34 + sway, 0.1, 0.08, mixHex(skin, '#000000', 0.15));
+  // head: lolling forward, jaw hanging open
+  const hx = 0.2, hy = -0.98;
+  mBlob(K, hx, hy, 0.33, 0.35, skin);
+  mBlob(K, hx - 0.28, hy + 0.02, 0.06, 0.1, mixHex(skin, '#000000', 0.1));
+  mLine(K, [[hx - 0.2, hy - 0.28], [hx - 0.05, hy - 0.4], [hx + 0.1, hy - 0.3]], '#2a2018', 1.3, 0.9);  // sparse hair
+  mBlob(K, hx + 0.1, hy - 0.04, 0.09, 0.09, '#1c1214');                 // sunken sockets
+  mBlob(K, hx + 0.3, hy - 0.04, 0.09, 0.09, '#1c1214');
+  c.fillStyle = '#e8e0b0'; c.beginPath(); c.arc(K.X(hx + 0.1), K.Y(hy - 0.04), s * 0.055, 0, 6.3); c.fill();
+  mEye(K, hx + 0.3, hy - 0.04, 0.06, '255,60,40', 0.8);
+  mBlob(K, hx + 0.2, hy + 0.2, 0.15, 0.09 + Math.sin(now * 4 + e.id) * 0.015, '#1a0c10');   // mouth
+  c.fillStyle = '#d8d0a8';
+  [-0.07, 0, 0.07].forEach(d => c.fillRect(K.X(hx + 0.2 + d) - 1, K.Y(hy + 0.13), 2, s * 0.05));
+  c.restore();
+}
+
+// ── Dark elf (fast archer) ────────────────────────────────────────────────────
+function drawDarkElf(K) {
+  const { ctx: c, ph, now, T, s } = K;
+  const skin = T('#c4b4d8'), armor = T('#35314f'), trim = T('#98a4c0'), cape = T('#232a48');
+  const bob = Math.abs(Math.sin(ph)) * 0.07;
+  mLegs(K, { hx: 0.1, hipY: 0.2, stride: 0.42, lift: 0.18, w: 0.17, col: T('#2a2640'), boot: T('#171626') });
+  c.save(); c.translate(0, -bob * s);
+  const wv = Math.sin(now * 6 + ph) * 0.07;
+  mPoly(K, [[-0.1, -0.62], [-0.55 - wv, -0.25], [-0.78 - wv * 1.4, 0.35], [-0.6, 0.62 + wv], [-0.12, 0.45]], cape);   // cloak
+  mPoly(K, [[-0.38, -0.78], [-0.22, -0.8], [-0.2, -0.3], [-0.36, -0.3]], '#4a3322', { sharp: true });           // quiver
+  [-0.34, -0.28, -0.24].forEach(x => mLine(K, [[x, -0.78], [x + 0.02, -0.9]], '#d8d8f0', 2));
+  mPoly(K, [[-0.22, -0.62], [0.2, -0.62], [0.24, -0.1], [0.14, 0.32], [-0.14, 0.32], [-0.24, -0.1]], armor);
+  mPoly(K, [[0, -0.5], [0.07, -0.32], [0, -0.14], [-0.07, -0.32]], trim, { flat: true });
+  mLine(K, [[-0.24, 0.18], [0.24, 0.18]], trim, 1.6);
+  // bow arm + bow, drawn string
+  const bowX = 0.78;
+  mLimb(K, [[0.12, -0.52], [0.45, -0.52], [bowX - 0.02, -0.5]], 0.12, skin);
+  mLine(K, mCurve([bowX, -1.12], [bowX + 0.3, -0.5], [bowX, 0.12], 10), '#6b4a2a', 2.6);
+  mLine(K, [[bowX, -1.12], [0.42, -0.5], [bowX, 0.12]], '#e0e0f0', 0.9, 0.9);
+  mLine(K, [[0.42, -0.5], [1.05, -0.5]], '#cfc7a0', 1.4);
+  mPoly(K, [[1.05, -0.5], [0.97, -0.55], [0.97, -0.45]], '#c8d0e0', { flat: true, sharp: true });
+  mLimb(K, [[-0.08, -0.5], [0.2, -0.42], [0.42, -0.5]], 0.12, mixHex(skin, '#000000', 0.2));
+  // head, ears and flowing silver hair
+  const hy = -0.98;
+  mPoly(K, [[0.1, hy - 0.32], [-0.3, hy - 0.26], [-0.62 - wv, hy + 0.1], [-0.72 - wv * 1.6, hy + 0.6], [-0.36, hy + 0.3], [-0.08, hy + 0.1]], T('#dcdcf0'));
+  mPoly(K, [[-0.12, hy - 0.04], [-0.56, hy - 0.2], [-0.16, hy + 0.12]], skin, { sharp: true });
+  mBlob(K, 0.04, hy, 0.27, 0.31, skin);
+  mPoly(K, [[0.06, hy - 0.36], [-0.28, hy - 0.3], [-0.2, hy - 0.12], [0.08, hy - 0.18], [0.3, hy - 0.2]], T('#dcdcf0'));
+  mLine(K, [[0.1, hy - 0.12], [0.26, hy - 0.06]], '#251c36', 1.6);
+  mEye(K, 0.17, hy - 0.02, 0.05, '190,110,255');
+  mLine(K, [[0.1, hy + 0.17], [0.2, hy + 0.17]], '#6a4a7a', 1.2);
+  c.restore();
+}
+
+// ── Ogre (slow bruiser) ───────────────────────────────────────────────────────
+function drawOgre(K) {
+  const { ctx: c, ph, now, T, s, e } = K;
+  const skin = T('#b78c5e'), hide = T('#6b4a2a');
+  const bob = Math.abs(Math.sin(ph)) * 0.045;
+  mLegs(K, { hx: 0.24, hipY: 0.3, stride: 0.22, lift: 0.1, w: 0.34, col: hide, boot: T('#3a2a18') });
+  c.save(); c.translate(0, -bob * s);
+  mLimb(K, [[-0.3, -0.45], [-0.62, -0.1], [-0.6 + Math.sin(ph + 3) * 0.1, 0.3]], 0.3, mixHex(skin, '#000000', 0.22));
+  mPoly(K, [[-0.5, -0.62], [0.1, -0.7], [0.62, -0.55], [0.7, 0.0], [0.62, 0.42], [0.0, 0.5], [-0.62, 0.4], [-0.7, -0.05]], skin);
+  mBlob(K, 0.05, 0.12, 0.38, 0.3, mixHex(skin, '#ffffff', 0.12));    // belly
+  mLine(K, [[-0.3, -0.1], [-0.05, 0.05]], '#8a5a3a', 1.4); mLine(K, [[0.25, 0.0], [0.4, 0.2]], '#8a5a3a', 1.4);  // scars
+  mPoly(K, [[-0.66, 0.3], [0.66, 0.3], [0.6, 0.6], [-0.6, 0.6]], hide, { sharp: true });                        // loincloth
+  mLine(K, [[-0.66, 0.32], [0.66, 0.32]], '#2a1c10', 2.6);
+  mBlob(K, 0.04, 0.32, 0.09, 0.08, '#d8d0b8');                                                                   // skull buckle
+  // club resting on shoulder
+  const sw = Math.sin(ph) * 0.06;
+  mLimb(K, [[0.4, -0.45], [0.7, -0.15], [0.78, 0.0]], 0.3, skin);
+  mLimb(K, [[0.62, 0.12], [0.95, -0.6 + sw], [1.15, -1.2 + sw]], 0.2, '#7a5028');
+  mBlob(K, 1.2, -1.28 + sw, 0.25, 0.3, '#6a4520', 0.4);
+  [[-0.1, -0.25], [0.12, -0.3], [0.2, -0.1], [-0.2, -0.05]].forEach(([dx, dy]) =>
+    mPoly(K, [[1.2 + dx, -1.28 + sw + dy], [1.2 + dx * 1.7, -1.28 + sw + dy * 1.7], [1.2 + dx + 0.04, -1.28 + sw + dy + 0.04]], '#a8a8b4', { sharp: true, flat: true }));
+  // small head sunk between shoulders, big jaw
+  const hx = 0.12, hy = -0.86;
+  mPoly(K, [[hx - 0.3, hy + 0.05], [hx + 0.3, hy + 0.05], [hx + 0.34, hy + 0.3], [hx, hy + 0.4], [hx - 0.34, hy + 0.3]], mixHex(skin, '#000000', 0.08));
+  mBlob(K, hx, hy, 0.33, 0.3, skin);
+  mLine(K, [[hx - 0.25, hy - 0.3], [hx, hy - 0.4], [hx + 0.25, hy - 0.3]], '#3a2a1a', 3);
+  mLine(K, [[hx - 0.2, hy - 0.1], [hx - 0.04, hy - 0.04]], '#2a1a10', 2); mLine(K, [[hx + 0.2, hy - 0.1], [hx + 0.04, hy - 0.04]], '#2a1a10', 2);
+  mEye(K, hx - 0.12, hy, 0.05, '255,190,40'); mEye(K, hx + 0.12, hy, 0.05, '255,190,40');
+  mBlob(K, hx, hy + 0.1, 0.1, 0.07, mixHex(skin, '#000000', 0.2));
+  mPoly(K, [[hx - 0.22, hy + 0.2], [hx - 0.15, hy - 0.02], [hx - 0.1, hy + 0.2]], '#ece4c0', { sharp: true, flat: true });
+  mPoly(K, [[hx + 0.22, hy + 0.2], [hx + 0.15, hy - 0.02], [hx + 0.1, hy + 0.2]], '#ece4c0', { sharp: true, flat: true });
+  c.restore();
+}
+
+// ── Death knight (undead armoured elite) ──────────────────────────────────────
+function drawDeathKnight(K) {
+  const { ctx: c, ph, now, T, s, e } = K;
+  const plate = T('#464e6c'), trim = T('#8a66d0'), cloth = T('#4a1230');
+  const bob = Math.abs(Math.sin(ph)) * 0.05;
+  mGlow(K, 0, 0.9, 1.1, 'rgba(120,40,200,A)', 0.3 + 0.1 * Math.sin(now * 3));
+  mLegs(K, { hx: 0.17, hipY: 0.25, stride: 0.3, lift: 0.14, w: 0.26, col: plate, boot: T('#2c3248') });
+  c.save(); c.translate(0, -bob * s);
+  const wv = Math.sin(now * 5 + ph) * 0.08;
+  mPoly(K, [[-0.12, -0.7], [-0.6 - wv, -0.3], [-0.85 - wv * 1.5, 0.4], [-0.7, 0.8 + wv], [-0.5, 0.6], [-0.4, 0.85], [-0.2, 0.55], [-0.1, 0.5]], cloth);
+  mLimb(K, [[-0.2, -0.5], [-0.4, -0.15], [-0.3 + Math.sin(ph + 3) * 0.1, 0.2]], 0.22, mixHex(plate, '#000000', 0.25));
+  mPoly(K, [[-0.34, -0.66], [0.34, -0.66], [0.38, -0.1], [0.26, 0.34], [-0.26, 0.34], [-0.38, -0.1]], plate);
+  mLine(K, [[0, -0.6], [0, 0.3]], trim, 1.4); mLine(K, [[-0.3, 0.05], [0.3, 0.05]], trim, 1.2);
+  mPoly(K, [[-0.27, 0.3], [0.27, 0.3], [0.3, 0.52], [0, 0.6], [-0.3, 0.52]], mixHex(plate, '#000000', 0.15));
+  // pauldrons with spikes
+  mBlob(K, -0.36, -0.6, 0.2, 0.15, plate); mBlob(K, 0.34, -0.6, 0.2, 0.15, plate);
+  mPoly(K, [[0.28, -0.66], [0.4, -0.96], [0.46, -0.64]], trim, { sharp: true, flat: true });
+  // greatsword
+  const sa = Math.sin(ph) * 0.08;
+  mLimb(K, [[0.3, -0.5], [0.58, -0.28], [0.72, -0.1 + sa]], 0.22, plate);
+  mPoly(K, [[0.68, -0.18 + sa], [0.78, -0.16 + sa], [1.1, 0.95], [1.0, 1.0]], '#b0bad0', { sharp: true });
+  mLine(K, [[0.73, -0.1 + sa], [1.04, 0.92]], 'rgba(170,110,255,0.85)', 1.4);
+  mLine(K, [[0.58, -0.12 + sa], [0.9, -0.2 + sa]], '#c8a850', 3);
+  // helmet with horns
+  const hy = -0.98;
+  [-1, 1].forEach(sd => mPoly(K, [[sd * 0.22, hy - 0.2], [sd * 0.5, hy - 0.34], [sd * 0.46, hy - 0.72], [sd * 0.34, hy - 0.4]], '#d8d2c0', { sharp: false }));
+  mBlob(K, 0, hy, 0.3, 0.33, plate);
+  mPoly(K, [[-0.22, hy + 0.0], [0.24, hy + 0.0], [0.2, hy + 0.26], [-0.18, hy + 0.26]], mixHex(plate, '#000000', 0.35), { sharp: true });
+  mLine(K, [[-0.2, hy + 0.05], [0.22, hy + 0.05]], '#08060c', 3.2);
+  mEye(K, 0.12, hy + 0.05, 0.05, '255,50,40'); mEye(K, -0.08, hy + 0.05, 0.05, '255,50,40');
+  mLine(K, [[0, hy - 0.3], [0, hy + 0.0]], trim, 1.4);
+  c.restore();
+}
+
+// ── Wraith (floating shade) ───────────────────────────────────────────────────
+function drawWraith(K) {
+  const { ctx: c, now, T, s, e } = K;
+  const hover = Math.sin(now * 2.6 + e.id * 7) * 0.09 - 0.12;
+  c.save(); c.translate(0, hover * s);
+  mGlow(K, 0, -0.1, 1.3, 'rgba(90,180,255,A)', 0.28);
+  c.globalAlpha = 0.88;
+  const wob = i => Math.sin(now * 4 + i * 1.3 + e.id * 5) * 0.12 * (i / 6);
+  const L = [], R = [];
+  for (let i = 0; i <= 6; i++) { const y = 0.05 + i * 0.16; L.push([-0.5 + i * 0.03 + wob(i), y]); R.push([0.5 - i * 0.03 + wob(i + 2), y]); }
+  const body = [[0, -1.0], [0.42, -0.85], [0.6, -0.3], ...R, ...L.reverse(), [-0.6, -0.3], [-0.42, -0.85]];
+  const x0 = K.X(-0.7), x1 = K.X(0.7);
+  const g = c.createLinearGradient(0, K.Y(-1), 0, K.Y(1.1));
+  g.addColorStop(0, T('#6b82c0')); g.addColorStop(0.55, T('#3e5088')); g.addColorStop(1, 'rgba(40,60,120,0)');
+  c.fillStyle = g; c.strokeStyle = 'rgba(160,210,255,0.45)'; c.lineWidth = 1;
+  const P = body.map(([a, b]) => [K.X(a), K.Y(b)]); const n = P.length, mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  c.beginPath(); const m0 = mid(P[n - 1], P[0]); c.moveTo(m0[0], m0[1]);
+  for (let i = 0; i < n; i++) { const m = mid(P[i], P[(i + 1) % n]); c.quadraticCurveTo(P[i][0], P[i][1], m[0], m[1]); }
+  c.closePath(); c.fill(); c.stroke();
+  // hood hollow + eyes
+  mBlob(K, 0.04, -0.62, 0.32, 0.34, '#0a0e22');
+  mEye(K, -0.06, -0.62, 0.07, '90,255,255'); mEye(K, 0.16, -0.62, 0.07, '90,255,255');
+  // wispy clawed arms
+  const sw = Math.sin(now * 3 + e.id) * 0.1;
+  mLine(K, mCurve([0.3, -0.3], [0.7, -0.2 + sw], [0.85, 0.15 + sw], 6), 'rgba(150,200,255,0.8)', 4);
+  mLine(K, mCurve([-0.3, -0.3], [-0.65, -0.1 - sw], [-0.7, 0.25 - sw], 6), 'rgba(150,200,255,0.5)', 4);
+  [-0.06, 0, 0.06].forEach(d => mLine(K, [[0.85, 0.15 + sw], [0.95 + d, 0.3 + sw + d]], 'rgba(220,240,255,0.9)', 1.2));
+  c.globalAlpha = 1;
+  c.restore();
+}
+
+// ── Skeleton warrior ──────────────────────────────────────────────────────────
+function drawSkeleton(K) {
+  const { ctx: c, ph, now, T, s, e } = K;
+  const bone = T('#dcd5b6'), boneD = T('#9a926f');
+  const bob = Math.abs(Math.sin(ph)) * 0.06;
+  [1, 0].forEach(k => {      // thin bone legs
+    const a = ph + k * Math.PI, hipX = (k ? -1 : 1) * 0.1;
+    const fx = hipX + Math.sin(a) * 0.32, fy = 0.95 - Math.max(0, Math.cos(a)) * 0.16;
+    const kn = [(hipX + fx) / 2 + 0.07, (0.3 + fy) / 2];
+    const col = k ? boneD : bone;
+    mLimb(K, [[hipX, 0.3], kn, [fx, fy]], 0.1, col);
+    mBlob(K, kn[0], kn[1], 0.08, 0.08, col); mBlob(K, fx + 0.07, fy, 0.14, 0.06, col);
+  });
+  c.save(); c.translate(0, -bob * s);
+  // shield arm (behind)
+  mLimb(K, [[-0.15, -0.5], [-0.4, -0.3], [-0.42, -0.05]], 0.09, boneD);
+  mBlob(K, -0.5, -0.05, 0.3, 0.34, '#6b4a2a');
+  mBlob(K, -0.5, -0.05, 0.1, 0.1, '#9aa0ac');
+  mLine(K, mCurve([-0.78, -0.05], [-0.5, -0.4], [-0.22, -0.05], 8), '#8a8f9c', 1.6);
+  // spine, pelvis, ribcage
+  mLine(K, [[0, -0.6], [0, 0.28]], bone, 3);
+  mBlob(K, 0, 0.3, 0.2, 0.1, bone);
+  mLine(K, [[-0.3, -0.6], [0.3, -0.6]], bone, 3.4);
+  [0, 1, 2, 3].forEach(i => {
+    const y = -0.48 + i * 0.15, w = 0.34 - i * 0.04;
+    mLine(K, mCurve([0, y], [w * 0.9, y - 0.06], [w, y + 0.1], 6), bone, 2.2);
+    mLine(K, mCurve([0, y], [-w * 0.9, y - 0.06], [-w, y + 0.1], 6), boneD, 2.2);
+  });
+  mLine(K, [[0, -0.55], [0, -0.1]], boneD, 2);
+  mPoly(K, [[-0.22, 0.28], [0.22, 0.28], [0.3, 0.62], [0.08, 0.5], [-0.1, 0.65], [-0.26, 0.5]], '#5a1f22', { sharp: true });  // rag
+  // sword arm
+  const sa = Math.sin(ph) * 0.1;
+  mLimb(K, [[0.15, -0.5], [0.42, -0.3], [0.6, -0.4 + sa]], 0.09, bone);
+  mBlob(K, 0.6, -0.4 + sa, 0.07, 0.07, bone);
+  mPoly(K, [[0.55, -0.44 + sa], [0.64, -0.44 + sa], [0.74, -1.2 + sa], [0.62, -1.28 + sa]], '#aab0bc', { sharp: true });
+  mLine(K, [[0.48, -0.42 + sa], [0.72, -0.42 + sa]], '#7a5a2a', 3);
+  // skull + chattering jaw
+  const hy = -0.95, ch = Math.abs(Math.sin(now * 9 + e.id)) * 0.04;
+  mBlob(K, 0.03, hy, 0.29, 0.31, bone);
+  mPoly(K, [[-0.15, hy + 0.2], [0.2, hy + 0.2], [0.17, hy + 0.34 + ch], [-0.1, hy + 0.34 + ch]], bone, { sharp: true });
+  [-0.07, 0.01, 0.09, 0.16].forEach(x => mLine(K, [[x, hy + 0.2], [x, hy + 0.27 + ch]], '#6a6450', 0.8));
+  mBlob(K, -0.07, hy - 0.02, 0.09, 0.1, '#10101a'); mBlob(K, 0.16, hy - 0.02, 0.09, 0.1, '#10101a');
+  mEye(K, -0.07, hy - 0.02, 0.045, '110,210,255'); mEye(K, 0.16, hy - 0.02, 0.045, '110,210,255');
+  mPoly(K, [[0.04, hy + 0.06], [0.0, hy + 0.15], [0.09, hy + 0.15]], '#10101a', { sharp: true, flat: true });
+  mLine(K, [[0.0, hy - 0.3], [0.04, hy - 0.2], [-0.02, hy - 0.12]], '#8a826a', 0.9);
+  c.restore();
+}
+
+// ── Orc warrior ───────────────────────────────────────────────────────────────
+function drawOrc(K) {
+  const { ctx: c, ph, now, T, s, e } = K;
+  const skin = T('#617f3a'), iron = T('#4c4c56');
+  const bob = Math.abs(Math.sin(ph)) * 0.05;
+  mLegs(K, { hx: 0.2, hipY: 0.28, stride: 0.28, lift: 0.13, w: 0.3, col: T('#4a3322'), boot: T('#2a1c12') });
+  c.save(); c.translate(0, -bob * s);
+  mLimb(K, [[-0.3, -0.5], [-0.58, -0.15], [-0.55 + Math.sin(ph + 3) * 0.12, 0.22]], 0.27, mixHex(skin, '#000000', 0.22));
+  mPoly(K, [[-0.55, -0.65], [0.0, -0.7], [0.55, -0.65], [0.48, -0.1], [0.3, 0.38], [-0.3, 0.38], [-0.48, -0.1]], skin);
+  mLine(K, [[-0.22, -0.4], [0, -0.28], [0.22, -0.4]], '#3f5624', 1.6);       // pecs
+  [0, 1, 2].forEach(i => mLine(K, [[-0.12, -0.12 + i * 0.16], [0.12, -0.12 + i * 0.16]], '#3f5624', 1.2));
+  mLine(K, [[-0.5, -0.62], [0.3, 0.3]], '#4a3020', 5);                         // harness strap
+  mLine(K, [[0.5, -0.62], [-0.3, 0.3]], '#4a3020', 5);
+  mPoly(K, [[-0.3, 0.32], [0.3, 0.32], [0.32, 0.7], [0, 0.6], [-0.32, 0.7]], '#7a2a20', { sharp: true });
+  mLine(K, [[-0.3, 0.34], [0.3, 0.34]], '#2a1c10', 3);
+  mLine(K, [[0.1, -0.3], [0.3, -0.25]], '#c02820', 2); mLine(K, [[0.1, -0.2], [0.3, -0.15]], '#c02820', 2);  // war paint
+  mBlob(K, -0.46, -0.64, 0.25, 0.17, iron); mBlob(K, 0.44, -0.64, 0.25, 0.17, iron);
+  mPoly(K, [[0.32, -0.72], [0.44, -1.02], [0.54, -0.7]], '#b8bcc8', { sharp: true, flat: true });
+  mPoly(K, [[-0.54, -0.72], [-0.46, -1.0], [-0.34, -0.7]], '#b8bcc8', { sharp: true, flat: true });
+  // war axe over the shoulder
+  const sw = Math.sin(ph) * 0.07;
+  mLimb(K, [[0.38, -0.5], [0.66, -0.25], [0.74, -0.05]], 0.25, skin);
+  mLimb(K, [[0.62, 0.35], [0.8, -0.5 + sw], [0.92, -1.2 + sw]], 0.1, '#6a4a28');
+  mPoly(K, [[0.9, -1.3 + sw], [1.35, -1.45 + sw], [1.42, -0.85 + sw], [1.15, -0.95 + sw], [0.92, -0.92 + sw]], '#a2a8b6');
+  mLine(K, [[1.35, -1.43 + sw], [1.4, -0.87 + sw]], '#e8ecf4', 1.4);
+  // head with tusks, mohawk
+  const hx = 0.1, hy = -0.96;
+  mPoly(K, [[hx - 0.3, hy - 0.3], [hx - 0.05, hy - 0.62], [hx + 0.25, hy - 0.3], [hx, hy - 0.28]], '#14100c');
+  mPoly(K, [[hx - 0.33, hy + 0.05], [hx + 0.33, hy + 0.05], [hx + 0.36, hy + 0.3], [hx, hy + 0.4], [hx - 0.36, hy + 0.3]], mixHex(skin, '#000000', 0.08));
+  mBlob(K, hx, hy, 0.35, 0.3, skin);
+  mPoly(K, [[hx - 0.3, hy - 0.02], [hx - 0.52, hy - 0.2], [hx - 0.3, hy + 0.12]], skin, { sharp: true });
+  mLine(K, [[hx - 0.22, hy - 0.14], [hx - 0.04, hy - 0.06]], '#1a2410', 2.2); mLine(K, [[hx + 0.22, hy - 0.14], [hx + 0.04, hy - 0.06]], '#1a2410', 2.2);
+  mEye(K, hx - 0.12, hy - 0.02, 0.05, '255,60,40'); mEye(K, hx + 0.12, hy - 0.02, 0.05, '255,60,40');
+  mBlob(K, hx, hy + 0.1, 0.08, 0.06, mixHex(skin, '#000000', 0.25));
+  mPoly(K, [[hx - 0.2, hy + 0.3], [hx - 0.15, hy + 0.0], [hx - 0.08, hy + 0.3]], '#f0e8c4', { sharp: true, flat: true });
+  mPoly(K, [[hx + 0.2, hy + 0.3], [hx + 0.15, hy + 0.0], [hx + 0.08, hy + 0.3]], '#f0e8c4', { sharp: true, flat: true });
+  c.restore();
+}
+
+// ── Witch / hag ───────────────────────────────────────────────────────────────
+function drawWitch(K) {
+  const { ctx: c, ph, now, T, s, e } = K;
+  const skin = T('#88a46c'), dress = T('#4a2a6a'), trim = T('#9a60d0');
+  const bob = Math.abs(Math.sin(ph)) * 0.04, hem = Math.sin(ph) * 0.06;
+  [0, 1].forEach(k => mBlob(K, (k ? -0.12 : 0.14) + Math.sin(ph + k * 3.14) * 0.15, 0.95, 0.15, 0.07, '#1a1220'));
+  c.save(); c.translate(0, -bob * s);
+  mPoly(K, [[0.0, -0.55], [0.4, -0.35], [0.5, 0.2], [0.58 + hem, 0.95], [0.2, 1.0], [-0.2, 0.94], [-0.58 - hem, 1.0], [-0.5, 0.2], [-0.38, -0.35]], dress);
+  mLine(K, [[-0.55 - hem, 0.9], [0.55 + hem, 0.9]], trim, 1.6);
+  mPoly(K, [[-0.4, -0.5], [0.4, -0.5], [0.3, -0.1], [-0.3, -0.1]], T('#2a1840'));                    // shawl
+  mLine(K, [[-0.2, 0.2], [0.2, 0.2]], '#2a1840', 3);
+  // staff + glowing orb
+  const sw = Math.sin(now * 2 + e.id) * 0.03;
+  mLine(K, [[0.8, 0.9], [0.85 + sw, -0.95]], '#6a4828', 3);
+  mLine(K, mCurve([0.85 + sw, -0.95], [1.02, -1.15], [0.74 + sw, -1.18], 6), '#6a4828', 3);
+  const pu = 0.7 + 0.3 * Math.sin(now * 4 + e.id);
+  mGlow(K, 0.78 + sw, -1.12, 0.55, 'rgba(160,255,90,A)', 0.8 * pu);
+  mBlob(K, 0.78 + sw, -1.12, 0.1, 0.1, '#c8ff90');
+  mLimb(K, [[0.28, -0.4], [0.55, -0.25], [0.82 + sw, -0.2]], 0.13, skin);
+  mLimb(K, [[-0.28, -0.4], [-0.45, -0.1], [-0.38, 0.05]], 0.13, mixHex(skin, '#000000', 0.2));
+  // head: hooked nose, wart, stringy hair, bent hat
+  const hy = -0.82;
+  mPoly(K, [[-0.28, hy - 0.2], [-0.4, hy + 0.2], [-0.34, hy + 0.7], [-0.2, hy + 0.3]], T('#a8a8b0'));
+  mBlob(K, 0.04, hy, 0.27, 0.3, skin);
+  mPoly(K, [[0.2, hy - 0.04], [0.5, hy + 0.12], [0.36, hy + 0.2], [0.22, hy + 0.1]], skin, { sharp: false });
+  mBlob(K, 0.4, hy + 0.2, 0.03, 0.03, '#4a3a2a');
+  mLine(K, [[0.0, hy - 0.12], [0.2, hy - 0.06]], '#1a2410', 1.8);
+  mEye(K, 0.1, hy - 0.02, 0.05, '170,255,70'); mEye(K, 0.26, hy - 0.02, 0.05, '170,255,70');
+  mLine(K, [[0.12, hy + 0.2], [0.3, hy + 0.16]], '#3a2230', 1.4);
+  mPoly(K, [[-0.48, hy - 0.22], [0.54, hy - 0.2], [0.3, hy - 0.34], [-0.3, hy - 0.34]], T('#241638'));   // brim
+  mPoly(K, [[-0.28, hy - 0.3], [0.3, hy - 0.3], [0.2, hy - 0.8], [0.05, hy - 1.0], [0.2, hy - 1.16], [-0.1, hy - 0.84]], T('#2e1c4a'));
+  mLine(K, [[-0.27, hy - 0.4], [0.28, hy - 0.4]], '#d0a020', 3);
+  c.restore();
+}
+
+// ── Troll ─────────────────────────────────────────────────────────────────────
+function drawTroll(K) {
+  const { ctx: c, ph, now, T, s, e } = K;
+  const skin = T('#5f7c54'), belly = T('#7c9468'), moss = T('#3f7a35');
+  const bob = Math.abs(Math.sin(ph)) * 0.04;
+  mLegs(K, { hx: 0.26, hipY: 0.38, stride: 0.2, lift: 0.08, w: 0.34, col: mixHex(skin, '#000000', 0.1), boot: T('#4a5a40') });
+  c.save(); c.translate(0, -bob * s);
+  // long knuckle-dragging arms
+  mLimb(K, [[-0.3, -0.45], [-0.7, 0.0], [-0.62 + Math.sin(ph + 3) * 0.12, 0.6]], 0.3, mixHex(skin, '#000000', 0.22));
+  mBlob(K, -0.62 + Math.sin(ph + 3) * 0.12, 0.66, 0.15, 0.12, mixHex(skin, '#000000', 0.2));
+  mPoly(K, [[-0.4, -0.7], [0.2, -0.78], [0.66, -0.55], [0.74, 0.1], [0.62, 0.55], [0.0, 0.6], [-0.66, 0.5], [-0.76, -0.1]], skin);
+  mBlob(K, 0.08, 0.15, 0.4, 0.34, belly);
+  [[-0.4, -0.2, 0.1], [0.4, -0.3, 0.12], [-0.1, 0.4, 0.09], [0.5, 0.2, 0.1]].forEach(([x, y, r]) => mBlob(K, x, y, r, r * 0.7, moss));   // moss
+  [[-0.2, -0.45], [0.3, -0.05], [-0.45, 0.2]].forEach(([x, y]) => mBlob(K, x, y, 0.04, 0.04, mixHex(skin, '#000000', 0.3)));         // warts
+  mPoly(K, [[-0.55, 0.38], [0.6, 0.38], [0.5, 0.8], [0.2, 0.68], [0, 0.82], [-0.25, 0.7], [-0.5, 0.8]], '#6a5238', { sharp: true });
+  mLine(K, [[-0.55, 0.4], [0.6, 0.4]], '#3a2a18', 3);
+  mBlob(K, 0.1, 0.5, 0.06, 0.06, '#e0d8b8');
+  // tree-trunk club
+  const sw = Math.sin(ph) * 0.06;
+  mLimb(K, [[0.4, -0.45], [0.75, -0.2], [0.82, 0.05]], 0.3, skin);
+  mLimb(K, [[0.7, 0.25], [1.0, -0.5 + sw], [1.12, -1.3 + sw]], 0.26, '#6a4a2a');
+  mLimb(K, [[1.0, -0.6 + sw], [1.25, -0.72 + sw]], 0.1, '#6a4a2a');
+  mBlob(K, 1.3, -0.76 + sw, 0.14, 0.08, moss, 0.4);
+  mBlob(K, 1.14, -1.36 + sw, 0.14, 0.1, moss, -0.3);
+  // big head, nose bulb, tusks, droopy ears
+  const hx = 0.22, hy = -0.9;
+  mPoly(K, [[hx - 0.35, hy + 0.0], [hx + 0.38, hy], [hx + 0.42, hy + 0.3], [hx, hy + 0.42], [hx - 0.38, hy + 0.3]], mixHex(skin, '#000000', 0.08));
+  mBlob(K, hx, hy, 0.4, 0.34, skin);
+  mPoly(K, [[hx - 0.34, hy - 0.04], [hx - 0.7, hy + 0.12], [hx - 0.62, hy + 0.34], [hx - 0.32, hy + 0.1]], skin);
+  mBlob(K, hx + 0.12, hy + 0.12, 0.16, 0.12, mixHex(skin, '#ffffff', 0.12));
+  mBlob(K, hx + 0.1, hy + 0.15, 0.03, 0.03, '#1a2014'); mBlob(K, hx + 0.2, hy + 0.15, 0.03, 0.03, '#1a2014');
+  mLine(K, [[hx - 0.2, hy - 0.2], [hx - 0.02, hy - 0.1]], '#2a3a22', 2.4); mLine(K, [[hx + 0.3, hy - 0.2], [hx + 0.1, hy - 0.1]], '#2a3a22', 2.4);
+  mEye(K, hx - 0.1, hy - 0.04, 0.05, '255,215,50'); mEye(K, hx + 0.2, hy - 0.04, 0.05, '255,215,50');
+  mPoly(K, [[hx - 0.18, hy + 0.34], [hx - 0.12, hy + 0.05], [hx - 0.04, hy + 0.34]], '#e4dcb4', { sharp: true, flat: true });
+  mPoly(K, [[hx + 0.3, hy + 0.34], [hx + 0.25, hy + 0.05], [hx + 0.17, hy + 0.34]], '#e4dcb4', { sharp: true, flat: true });
+  mLine(K, [[hx - 0.2, hy - 0.34], [hx - 0.1, hy - 0.5]], '#2a2a22', 1.2); mLine(K, [[hx + 0.05, hy - 0.36], [hx + 0.08, hy - 0.52]], '#2a2a22', 1.2);
+  c.restore();
+}
+
+// ── Stone giant (tanky) ───────────────────────────────────────────────────────
+function drawGiant(K) {
+  const { ctx: c, ph, now, T, s, e } = K;
+  const rock = T('#8b8f9c'), rockD = T('#5c6070'), lava = '#ff8a20';
+  const bob = Math.abs(Math.sin(ph)) * 0.04, pu = 0.6 + 0.4 * Math.sin(now * 2.5 + e.id);
+  mLegs(K, { hx: 0.28, hipY: 0.35, stride: 0.2, lift: 0.07, w: 0.4, col: rockD, boot: T('#4a4e5c') });
+  c.save(); c.translate(0, -bob * s);
+  mLimb(K, [[-0.4, -0.55], [-0.75, -0.1], [-0.7 + Math.sin(ph + 3) * 0.1, 0.35]], 0.38, mixHex(rock, '#000000', 0.25));
+  mBlob(K, -0.7 + Math.sin(ph + 3) * 0.1, 0.45, 0.22, 0.2, mixHex(rock, '#000000', 0.25));
+  mPoly(K, [[-0.6, -0.8], [0.0, -0.86], [0.6, -0.8], [0.74, -0.1], [0.55, 0.5], [-0.55, 0.5], [-0.74, -0.1]], rock, { sharp: true });
+  mPoly(K, [[-0.4, -0.5], [0.0, -0.55], [0.4, -0.5], [0.3, 0.1], [-0.3, 0.1]], rockD, { sharp: true });
+  // glowing lava cracks
+  c.save(); c.globalCompositeOperation = 'lighter';
+  [[[-0.1, -0.55], [0.05, -0.3], [-0.12, -0.05], [0.04, 0.25]], [[0.3, -0.4], [0.2, -0.1], [0.34, 0.2]], [[-0.45, -0.3], [-0.3, 0.0]]].forEach(p =>
+    mLine(K, p, `rgba(255,140,30,${0.55 + 0.35 * pu})`, 2));
+  c.restore();
+  mBlob(K, -0.55, -0.8, 0.3, 0.22, rock); mBlob(K, 0.55, -0.8, 0.3, 0.22, rock);
+  mBlob(K, -0.7, -0.88, 0.08, 0.06, '#4a7a3a'); mBlob(K, 0.5, -0.92, 0.07, 0.05, '#4a7a3a');
+  mLimb(K, [[0.4, -0.55], [0.8, -0.2], [0.9, 0.2]], 0.38, rock);
+  mBlob(K, 0.92, 0.3, 0.23, 0.2, rock);
+  // blocky head with glowing eyes
+  const hy = -1.15;
+  mPoly(K, [[-0.28, hy - 0.25], [0.28, hy - 0.25], [0.32, hy + 0.2], [-0.32, hy + 0.2]], rock, { sharp: true });
+  mPoly(K, [[-0.28, hy - 0.25], [0.28, hy - 0.25], [0.24, hy - 0.1], [-0.24, hy - 0.1]], mixHex(rock, '#ffffff', 0.15), { sharp: true, flat: true });
+  mEye(K, -0.1, hy, 0.07, '255,150,40'); mEye(K, 0.12, hy, 0.07, '255,150,40');
+  mLine(K, [[-0.2, hy + 0.12], [0.2, hy + 0.12]], '#2a2a34', 2);
+  c.restore();
+}
+
+// ── Grim reaper ───────────────────────────────────────────────────────────────
+function drawReaper(K) {
+  const { ctx: c, now, T, s, e } = K;
+  const hover = Math.sin(now * 2.2 + e.id * 3) * 0.08 - 0.1;
+  mGlow(K, 0, 0.95, 1.1, 'rgba(120,30,170,A)', 0.35);
+  c.save(); c.translate(0, hover * s);
+  const robe = T('#14142a');
+  const wob = i => Math.sin(now * 3 + i * 1.2 + e.id) * 0.09;
+  const hemPts = []; for (let i = 0; i <= 6; i++) hemPts.push([0.62 - i * 0.2, 1.0 + (i % 2 ? 0.16 : 0) + wob(i)]);
+  mPoly(K, [[0.0, -0.9], [0.5, -0.6], [0.68, 0.2], ...hemPts, [-0.68, 0.2], [-0.5, -0.6]], robe);
+  mLine(K, [[0.5, -0.5], [0.62, 0.3], [0.58, 0.95]], '#6a4aa0', 1.4, 0.7);
+  mLine(K, [[-0.5, -0.5], [-0.62, 0.3], [-0.58, 0.95]], '#6a4aa0', 1.4, 0.7);
+  // scythe
+  const sw = Math.sin(now * 2 + e.id) * 0.05;
+  mLine(K, [[0.9, 1.0], [0.8 + sw, -1.15]], '#3e2c18', 3.2);
+  const blade = mCurve([0.8 + sw, -1.15], [1.6, -1.75 + sw], [0.35 + sw, -1.35], 12);
+  mLine(K, blade, '#cfd8e4', 3.2);
+  mLine(K, blade, 'rgba(180,220,255,0.6)', 1.4);
+  // bony hands
+  mLimb(K, [[0.3, -0.4], [0.6, -0.4], [0.82, -0.3]], 0.1, '#bdb69a');
+  mLimb(K, [[-0.3, -0.4], [-0.5, -0.1], [-0.2, 0.0]], 0.1, '#8c866f');
+  // hood + skull face
+  const hy = -0.88;
+  mPoly(K, [[0, hy - 0.62], [0.36, hy - 0.2], [0.42, hy + 0.2], [0, hy + 0.34], [-0.42, hy + 0.2], [-0.36, hy - 0.2]], robe);
+  mBlob(K, 0.03, hy + 0.04, 0.26, 0.3, '#0a0610');
+  mBlob(K, 0.03, hy + 0.0, 0.17, 0.2, '#b9b39c', 0);
+  mBlob(K, -0.04, hy - 0.02, 0.06, 0.07, '#0a0610'); mBlob(K, 0.12, hy - 0.02, 0.06, 0.07, '#0a0610');
+  mEye(K, -0.04, hy - 0.02, 0.05, '255,60,60'); mEye(K, 0.12, hy - 0.02, 0.05, '255,60,60');
+  [0, 1, 2, 3].forEach(i => mLine(K, [[-0.04 + i * 0.06, hy + 0.14], [-0.04 + i * 0.06, hy + 0.2]], '#3a3226', 0.9));
+  c.restore();
+}
+
+const MONSTER_DRAWERS = {
+  zombie: drawZombie, delf: drawDarkElf, ogre: drawOgre, dknight: drawDeathKnight, wraith: drawWraith,
+  skeleton: drawSkeleton, orc: drawOrc, witch: drawWitch, troll: drawTroll, giant: drawGiant, reaper: drawReaper,
+};
+
+// Entry point called by drawEnemies(); bosses fall through to the original drawings.
+function drawMonster(ctx, e) {
+  const fn = MONSTER_DRAWERS[e.shape];
+  if (!fn) return drawBossMonster(ctx, e);
+  const tint = e.burn ? '#ff6a20' : e.slow ? '#4aa0ff' : null;
+  const K = {
+    ctx, e, s: e.size, f: e.face || 1, ph: e.walk || 0, now: performance.now() / 1000,
+    T: c => tint ? mixHex(c, tint, 0.36) : c,
+    X: u => e.x + u * e.size * (e.face || 1),
+    Y: u => e.y + u * e.size,
+  };
+  ctx.save();
+  fn(K);
+  ctx.restore();
+
+  // Status effects
+  if (e.burn) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 4; i++) {
+      const t = (K.now * 1.8 + i * 0.25 + e.id) % 1;
+      const fx = e.x + Math.sin(K.now * 9 + i * 2) * e.size * 0.45, fy = e.y - e.size * (0.1 + t * 1.3);
+      const r = e.size * 0.3 * (1 - t);
+      const g = ctx.createRadialGradient(fx, fy, 0, fx, fy, r + 1);
+      g.addColorStop(0, `rgba(255,220,90,${0.9 * (1 - t)})`); g.addColorStop(1, 'rgba(255,70,10,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(fx, fy, r + 1, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (e.slow) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(150,210,255,0.16)';
+    ctx.beginPath(); ctx.ellipse(e.x, e.y - e.size * 0.1, e.size * 0.85, e.size * 1.3, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(225,245,255,0.9)';
+    for (let i = 0; i < 3; i++) {
+      const a = K.now * 0.8 + i * 2.1;
+      ctx.beginPath(); ctx.arc(e.x + Math.cos(a) * e.size * 0.7, e.y + Math.sin(a * 1.3) * e.size * 0.9, 1.4, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+}
